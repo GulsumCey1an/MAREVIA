@@ -1,0 +1,57 @@
+import type {
+  DatasetInfo, Health, MapLayers, ScenarioEntry, SchemaReport, SimClockState, ValidationReport, VizFrame,
+} from "./types";
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  let r: Response;
+  try {
+    r = await fetch(path, { ...init, headers: init?.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : undefined });
+  } catch {
+    throw new ApiError(0, "Backend'e ulaşılamıyor (127.0.0.1:8000)");
+  }
+  if (!r.ok) {
+    let msg = r.statusText;
+    try { const j = await r.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch { /* keep */ }
+    throw new ApiError(r.status, msg);
+  }
+  return r.json() as Promise<T>;
+}
+
+const enc = encodeURIComponent;
+const post = <T>(path: string, body: unknown = {}) => req<T>(path, { method: "POST", body: JSON.stringify(body) });
+
+export const api = {
+  health: () => req<Health>("/api/health"),
+  datasets: () => req<DatasetInfo[]>("/api/datasets"),
+  schema: (ds: string, file: string) => req<SchemaReport>(`/api/datasets/${enc(ds)}/schema?file=${enc(file)}`),
+  normalize: (ds: string, file: string) => post<ValidationReport>(`/api/datasets/${enc(ds)}/normalize?file=${enc(file)}`),
+  report: (ds: string, file: string) => req<ValidationReport>(`/api/datasets/${enc(ds)}/report?file=${enc(file)}`),
+  tracks: (ds: string, file: string) => req<GeoJSON.FeatureCollection>(`/api/datasets/${enc(ds)}/tracks?file=${enc(file)}`),
+  mapLayers: (ds: string) => req<MapLayers>(`/api/maps/${enc(ds)}/layers`),
+  scenarios: () => req<ScenarioEntry[]>("/api/scenarios"),
+  load: (scenario_id: string) => post<{ frame: VizFrame; map_dataset_id: string | null }>("/api/sim/load", { scenario_id }),
+  play: (speed_factor?: number) => post<SimClockState>("/api/sim/play", { speed_factor }),
+  pause: () => post<SimClockState>("/api/sim/pause"),
+  step: (n: number) => post<VizFrame>("/api/sim/step", { n }),
+  reset: () => post<VizFrame>("/api/sim/reset"),
+  frame: () => req<VizFrame>("/api/sim/frame"),
+  upload: (file: File, onProgress: (p: number) => void) =>
+    new Promise<DatasetInfo>((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open("POST", "/api/datasets/upload");
+      x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      x.onload = () => {
+        let body: { detail?: string } & DatasetInfo;
+        try { body = JSON.parse(x.responseText); } catch { return reject(new ApiError(x.status, "Geçersiz yanıt")); }
+        x.status === 200 ? resolve(body) : reject(new ApiError(x.status, String(body.detail ?? x.statusText)));
+      };
+      x.onerror = () => reject(new ApiError(0, "Yükleme başarısız: ağ hatası"));
+      const fd = new FormData();
+      fd.append("file", file);
+      x.send(fd);
+    }),
+};

@@ -1,0 +1,51 @@
+# MAREVIA — Bosphorus Autonomous Tanker Captain (EGETHON 2026)
+
+Simulation and decision-support platform for a tanker transiting the Istanbul Bosphorus from south to north.
+**Competition prototype. It is not a certified navigation system.**
+
+## Quick start (Windows, offline after setup)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1   # once: .venv + npm ci + frontend build
+powershell -ExecutionPolicy Bypass -File scripts\start.ps1   # demo: http://127.0.0.1:8000 (single process)
+powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -Mode dev   # dev: API :8000 + Vite :5173
+powershell -ExecutionPolicy Bypass -File scripts\test.ps1    # pytest + typecheck + build
+```
+
+Close running dev servers before `setup.ps1`: `npm ci` cannot replace locked files.
+
+## Data
+
+| Location | Content | Git |
+|---|---|---|
+| `data/official/<version>/` | Official competition files (v1.0, v1.1, final). Copy them in by hand; the system never modifies them | ignored |
+| `data/uploads/<sha12>/` | Files uploaded from the dashboard, with a `_provenance.json` sidecar | ignored |
+| `data/derived/<dataset_id>/` | Manifest (sha256), normalized parquet files, validation reports. Can be regenerated | ignored |
+| `data/logs/` | One JSONL log per simulation session (seed, config version, events) | ignored |
+| `backend/fixtures/synthetic/` | **SYNTHETIC** test and demo data. Not real geography. MMSIs use MID 999 | committed |
+
+To add a new data version, create a new folder. Nothing existing is rewritten. Dataset origin (`official` / `upload` / `synthetic`) is set by the folder the data sits in, and the UI labels each origin.
+
+## Architecture
+
+```
+backend/marevia/
+  core/        canonical models (VesselState, Scenario, CpaResult, RiskEvent, VizFrame), units, geodesy
+  data/        streaming JSON reader, schema inspection, AIS adapters, normalization, registry/provenance
+  geo/         NauticalMap: land/depth/TSS/bridge/obstacle/coverage; anything outside coverage = UNKNOWN
+  analytics/   AIS summaries and tracks (P2: behaviour learning)
+  risk/        exact CPA/TCPA (P2: risk scoring)
+  simulation/  deterministic fixed-step session, scenario discovery, JSONL log
+  dynamics/ navigation/ anomaly/ viz/   P2–P3 extension points (Dynamics / Controller protocols)
+  api/app.py   FastAPI; serves frontend/dist at / when it exists
+frontend/src/  React + TS + MapLibre (offline style) + Three.js
+```
+
+Details and decisions: [PROJECT_STATUS.md](PROJECT_STATUS.md). Test results: [TEST_RESULTS.md](TEST_RESULTS.md).
+
+## Main API endpoints
+
+`GET /api/health` · `GET /api/datasets` · `POST /api/datasets/upload` · `GET /api/datasets/{id}/schema?file=` ·
+`POST /api/datasets/{id}/normalize?file=` (body: `{mapping?, hints?}`) · `GET /api/datasets/{id}/report|tracks|summary?file=` ·
+`GET /api/maps` · `GET /api/maps/{id}/layers` · `GET /api/maps/{id}/point?lat=&lon=` · `GET /api/scenarios` ·
+`POST /api/sim/load|play|pause|step|reset` · `GET /api/sim/frame`
