@@ -1,5 +1,14 @@
 # TEST_RESULTS (real output only)
 
+## 2026-12-10 — P1 fix verification (npm ci)
+| Check | Result |
+|---|---|
+| `setup.ps1` while Vite :5173 is running (reproduces the lock) | servers stopped automatically, `npm ci` OK, 24 `.bin` links, build OK |
+| `scripts\test.ps1` | **31 passed**, tsc + vite build OK, `ALL CHECKS PASSED` |
+| `start.ps1` (demo) | `/api/health` ok, `/` 200, sim load 200, step t=60 s, 2 CPA results |
+| `start.ps1 -Mode dev` | `/api/health` through the Vite proxy (:5173) ok, `/` 200 |
+| GitHub | `GulsumCey1an/MAREVIA` created, `visibility: private` (API 201) |
+
 ## 2026-12-10 — P1
 | Check | Command | Result |
 |---|---|---|

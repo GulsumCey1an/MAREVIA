@@ -1,6 +1,6 @@
 # PROJECT_STATUS — MAREVIA
 
-Last update: 2026-12-10 · Phase: **P1 complete, waiting for approval for P2**
+Last update: 2026-12-10 · Phase: **P1 complete (fixes verified, repository pushed), waiting for approval for P2**
 
 ## Environment (measured)
 Win10 Pro · i7-13620H · 15.7 GB RAM · RTX 4060 Laptop 8 GB (driver 596.21; no CUDA toolkit/nvcc; torch 2.8.0+**cpu**)
@@ -27,6 +27,8 @@ Win10 Pro · i7-13620H · 15.7 GB RAM · RTX 4060 Laptop 8 GB (driver 596.21; no
 4. Frames come from polling (200 ms). One `VizFrame` contract feeds both 2D and 3D.
 5. Sim time advances in fixed dt steps, so a run is reproducible regardless of wall-clock speed.
 6. Demo runs as one process: FastAPI serves `frontend/dist`.
+7. Internet access is allowed and offline operation is optional (user decision). For realism, an online basemap or bathymetry layer can be added in P3, with an offline fallback.
+8. Git: private `GulsumCey1an/MAREVIA`, branch `main`. Datasets, secrets, node_modules, .venv and dist are excluded.
 
 ## Open issues / risks
 - Official data schema is still unknown (V1.0 pending). Adapter aliases will need extending when it arrives.
@@ -35,7 +37,7 @@ Win10 Pro · i7-13620H · 15.7 GB RAM · RTX 4060 Laptop 8 GB (driver 596.21; no
 - Low disk space (17 GB): watch derived parquet size.
 - JS bundle is ~1.9 MB (three + maplibre). Not a problem offline; code-splitting can be done in P4.
 - CUDA torch is not installed. Do not install it until P2 needs it (disk).
-- The GitHub repo has NOT been created yet. User approval is required for creating the private repo and pushing.
+- ~~npm ci broke when dev servers held file locks~~ → FIXED: `setup.ps1` stops the servers itself and retries once.
 - The synthetic scenario's ferry runs aground on the bank around t≈240 s. This is intentional: it demonstrates detection under constant velocity.
 
 ## Next (P2, awaiting approval)

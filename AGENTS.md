@@ -11,7 +11,7 @@ Competition: EGETHON 2026. Final vessel + scenarios Saturday 09:00, submission 1
 - Missing map coverage / missing depth = `unknown`, never safe.
 - Safety-critical math (CPA/TCPA, geodesy, map checks, dynamics) must be deterministic and unit-tested.
 - No fabricated metrics, results or test passes. UI shows only computed values; unimplemented features say so.
-- No mandatory online services at runtime (offline map style; MapLibre worker bundled locally).
+- Internet access is allowed (decision of 2026-12-10). Offline operation is optional, but the demo must not depend on a single online service.
 - No LLM APIs / paid services. No model training before official data.
 
 ## Conventions

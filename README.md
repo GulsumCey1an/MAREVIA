@@ -12,7 +12,7 @@ powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -Mode dev   # dev: AP
 powershell -ExecutionPolicy Bypass -File scripts\test.ps1    # pytest + typecheck + build
 ```
 
-Close running dev servers before `setup.ps1`: `npm ci` cannot replace locked files.
+`setup.ps1` stops MAREVIA's own dev servers (node/python on ports 5173/8000) before `npm ci`, so Windows file locks do not break the install. If `npm ci` still fails, it removes `node_modules` and retries once.
 
 ## Data
 
