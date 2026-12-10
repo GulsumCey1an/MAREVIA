@@ -1,0 +1,138 @@
+{
+ "scenario_id": "syn_p2_multi_threat",
+ "title": "SYNTHETIC P2 - multi-threat: head-on + slow vessel ahead + crossing ferry",
+ "origin": "synthetic",
+ "epoch_utc": "2026-01-01T06:00:00+00:00",
+ "duration_s": 900,
+ "dt_s": 1.0,
+ "seed": 20260,
+ "description": "SYNTHETIC FIXTURE - not official competition data, not real geography, not for navigation",
+ "vessels": [
+  {
+   "vessel_id": "999000021",
+   "name": "SYN TANKER FOXTROT",
+   "is_own_ship": true,
+   "dims": {
+    "length_m": 183.0,
+    "beam_m": 32.2,
+    "draught_m": 11.5
+   },
+   "initial": {
+    "vessel_id": "999000021",
+    "t": 0,
+    "lat": 41.0016,
+    "lon": 28.9972,
+    "sog_kn": 8.0,
+    "cog_deg": 10.678,
+    "heading_deg": 10.678,
+    "name": "SYN TANKER FOXTROT"
+   },
+   "route": [
+    [
+     41.0016,
+     28.9972
+    ],
+    [
+     41.039142,
+     29.006641
+    ],
+    [
+     41.078815,
+     29.041355
+    ],
+    [
+     41.078934,
+     29.04145
+    ],
+    [
+     41.079061,
+     29.041536
+    ],
+    [
+     41.079195,
+     29.04161
+    ],
+    [
+     41.119195,
+     29.06161
+    ],
+    [
+     41.119336,
+     29.061673
+    ],
+    [
+     41.119483,
+     29.061724
+    ],
+    [
+     41.169278,
+     29.076663
+    ],
+    [
+     41.229093,
+     29.111555
+    ]
+   ]
+  },
+  {
+   "vessel_id": "999000022",
+   "name": "SYN BULKER GOLF (ba\u015f ba\u015fa)",
+   "is_own_ship": false,
+   "dims": {
+    "length_m": 190.0,
+    "beam_m": 32.0,
+    "draught_m": 11.0
+   },
+   "initial": {
+    "vessel_id": "999000022",
+    "t": 0,
+    "lat": 41.0392,
+    "lon": 29.0066,
+    "sog_kn": 9.0,
+    "cog_deg": 190.678,
+    "heading_deg": 190.678,
+    "name": "SYN BULKER GOLF (ba\u015f ba\u015fa)"
+   }
+  },
+  {
+   "vessel_id": "999000023",
+   "name": "SYN COASTER HOTEL (yava\u015f, \u00f6nde)",
+   "is_own_ship": false,
+   "dims": {
+    "length_m": 80.0,
+    "beam_m": 13.0,
+    "draught_m": 5.0
+   },
+   "initial": {
+    "vessel_id": "999000023",
+    "t": 0,
+    "lat": 41.0108,
+    "lon": 28.9995,
+    "sog_kn": 4.0,
+    "cog_deg": 10.678,
+    "heading_deg": 10.678,
+    "name": "SYN COASTER HOTEL (yava\u015f, \u00f6nde)"
+   }
+  },
+  {
+   "vessel_id": "999000024",
+   "name": "SYN FERRY INDIA (sancaktan kesi\u015fen)",
+   "is_own_ship": false,
+   "dims": {
+    "length_m": 70.0,
+    "beam_m": 14.0,
+    "draught_m": 3.5
+   },
+   "initial": {
+    "vessel_id": "999000024",
+    "t": 0,
+    "lat": 41.0144,
+    "lon": 29.0044,
+    "sog_kn": 11.0,
+    "cog_deg": 280.678,
+    "heading_deg": 280.678,
+    "name": "SYN FERRY INDIA (sancaktan kesi\u015fen)"
+   }
+  }
+ ]
+}

@@ -1,27 +1,44 @@
-"""Deterministic fixed-step simulation session.
+"""Unified deterministic fixed-step session for all modes.
 
-P1 scope: constant-velocity kinematic propagation of every vessel (NO AI captain, NO ship dynamics yet —
-those plug in via the `Controller`/`Dynamics` protocols in P2). Every frame computes exact CPA/TCPA and
-factual map checks (land / unknown coverage / charted depth vs draught). Each session writes a JSONL log.
+modes:
+- synthetic_sim:     synthetic targets (constant velocity) + simulated own tanker (dynamics; AI captain optional)
+- historical_replay: official AIS replay of every vessel incl. own tanker; captain runs in ADVISORY mode only
+                     (the recorded ship did not receive or follow these recommendations)
+- counterfactual:    official AIS replay of other vessels + simulated own tanker starting from its recorded state
+                     (historical targets do NOT react to the simulated own ship — stated limitation)
+
+Simulation time advances in fixed dt steps (wall clock only decides how many steps run), so any run is
+reproducible. Each session writes a JSONL audit log.
 """
 from __future__ import annotations
 
 import json
 import threading
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Protocol
 
+import numpy as np
+
 from ..config import CONFIG_VERSION
 from ..core.geo import LocalProjection, velocity_en
-from ..core.models import (NavigationDecision, RiskEvent, RiskKind, RiskLevel, Scenario, SimClockState, SimStatus,
-                           VesselState, VizFrame)
+from ..core.models import (CaptainDecision, CpaResult, NavAction, NavigationDecision, RiskEvent, RiskKind, RiskLevel,
+                           Scenario, SessionMode, SimClockState, SimStatus, VesselDimensions, VesselState, VizFrame)
+from ..dynamics.tanker import KN, ShipState, TankerParams, step
 from ..geo.nautical_map import NauticalMap
-from ..risk.cpa import compute_cpa
+from ..navigation.captain import Captain, CaptainConfig, MapView, OwnKin, Targets
+from ..navigation.route import Route
+from ..risk.scoring import SafetyDomain
+from .metrics import Metrics
+from .traffic import ConstantVelocityTraffic, HistoricalTraffic
 
 
-class Dynamics(Protocol):
+SERVICE_TYPES = {50, 52, 53}  # AIS: pilot vessel, tug, port tender (operate alongside transiting tankers)
+
+
+class Dynamics(Protocol):  # kept for P1 compatibility / extension
     def step(self, s: VesselState, dt: float, cmd: NavigationDecision | None) -> VesselState: ...
 
 
@@ -37,62 +54,298 @@ class ConstantVelocity:
         return s.model_copy(update={"t": s.t + dt, "lat": float(lat), "lon": float(lon)})
 
 
-class SimSession:
-    def __init__(self, scenario: Scenario, nmap: NauticalMap | None, log_dir: Path,
-                 dynamics: Dynamics | None = None, controller: Controller | None = None):
-        self.scenario = scenario
-        self.nmap = nmap
-        self.dynamics = dynamics or ConstantVelocity()
-        self.controller = controller
+@dataclass
+class OwnSpec:
+    vessel_id: str
+    name: str | None
+    params: TankerParams
+    dims: VesselDimensions
+    simulated: bool  # False => historical own (replay)
+    init: ShipState | None = None
+    route: Route | None = None
+    base_course: float = 0.0
+    u_ref_kn: float = 8.0
+    ship_type: int | None = None
+    track_id: str | None = None
+
+
+@dataclass
+class SessionSpec:
+    session_id: str
+    title: str
+    mode: SessionMode
+    origin: str
+    epoch_utc: datetime
+    duration_s: float
+    dt_s: float
+    seed: int
+    own: OwnSpec
+    traffic: object  # ConstantVelocityTraffic | HistoricalTraffic
+    proj: LocalProjection
+    nmap: NauticalMap | None = None
+    ai_enabled: bool = False
+    domain: SafetyDomain = field(default_factory=SafetyDomain)
+    captain_cfg: CaptainConfig = field(default_factory=CaptainConfig)
+    narrow_channel: bool = True
+    context_rules: list[str] = field(default_factory=list)
+    notice: str | None = None
+    view_range_m: float = 14_816.0  # 8 nm sent to the UI
+    meta: dict = field(default_factory=dict)
+
+
+def build_mapview(nmap: NauticalMap | None, proj: LocalProjection, draft_m: float, ukc_m: float) -> MapView | None:
+    if nmap is None or nmap.coverage is None:
+        return None
+    import shapely
+    from shapely.ops import unary_union
+
+    def u(geoms):
+        if not geoms:
+            return None
+        g = unary_union(geoms)
+        shapely.prepare(g)
+        return g
+
+    shallow = [f.geom for f in nmap.by_layer.get("depth", []) if f.depth_m is not None and f.depth_m < draft_m + ukc_m]
+    mv = MapView(to_latlon=proj.to_latlon, land=u([f.geom for f in nmap.by_layer.get("land", [])]), shallow=u(shallow),
+                 separation=u([f.geom for f in nmap.by_layer.get("tss_separation", [])]), coverage=u([nmap.coverage]))
+    return mv
+
+
+class Session:
+    def __init__(self, spec: SessionSpec, log_dir: Path):
+        self.spec = spec
+        self.scenario_id = spec.session_id
         self.log_dir = log_dir
         self.lock = threading.RLock()
         self.speed_factor = 1.0
         self._wall_anchor: float | None = None
         self._sim_anchor = 0.0
+        own = spec.own
+        self.captain = Captain(own.params, spec.captain_cfg, spec.domain, spec.narrow_channel)
+        self.mapview = build_mapview(spec.nmap, spec.proj, own.params.draft_m.value, spec.captain_cfg.ukc_m)
         self.reset()
 
-    # ----- state -----
+    # P1 API compatibility
+    @property
+    def scenario(self):
+        return self.spec
+
+    @property
+    def nmap(self):
+        return self.spec.nmap
+
+    # ---------------- lifecycle ----------------
     def reset(self) -> None:
         with self.lock:
+            sp = self.spec
             self.t = 0.0
             self.status = SimStatus.ready
-            self.states = {v.vessel_id: v.initial.model_copy(update={
-                "t": 0.0, "is_own_ship": v.is_own_ship, "name": v.name or v.initial.name,
-                "dims": v.dims or v.initial.dims, "source": self.scenario.origin}) for v in self.scenario.vessels}
+            self.captain.reset()
+            self.own_state: ShipState | None = sp.own.init if sp.own.simulated else None
             self.decisions: list[NavigationDecision] = []
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            self.log_path = self.log_dir / f"{self.scenario.scenario_id}_{stamp}.jsonl"
-            self._log({"event": "reset", "scenario": self.scenario.scenario_id, "origin": self.scenario.origin,
-                       "seed": self.scenario.seed, "dt_s": self.scenario.dt_s, "config_version": CONFIG_VERSION})
+            self.audit: list[dict] = []
+            self.timeline: list[dict] = []
+            svc = {vid for vid, tr in sp.traffic.tracks.items() if tr.static.get("ship_type") in SERVICE_TYPES} \
+                if isinstance(sp.traffic, HistoricalTraffic) else set()
+            self.metrics = Metrics(sp.domain, sp.own.params.length_m.value, sp.own.params.beam_m.value, svc)
+            self._last_dec_key = None
+            self._last_levels: dict[str, str] = {}
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in sp.session_id)
+            self.log_path = self.log_dir / f"{safe}_{stamp}.jsonl"
+            self._log({"event": "reset", "session": sp.session_id, "mode": sp.mode, "origin": sp.origin, "seed": sp.seed,
+                       "dt_s": sp.dt_s, "ai_enabled": sp.ai_enabled, "config_version": CONFIG_VERSION,
+                       "own_params": sp.own.params.describe(), "domain": sp.domain.to_dict(), "meta": sp.meta})
             self._wall_anchor = None
+            self._record(0.0)
+
+    def set_ai(self, enabled: bool) -> None:
+        with self.lock:
+            self.spec.ai_enabled = enabled
+            self._log({"event": "ai_toggle", "enabled": enabled})
 
     def _log(self, rec: dict) -> None:
         self.log_dir.mkdir(parents=True, exist_ok=True)
         with open(self.log_path, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"wall_utc": datetime.now(timezone.utc).isoformat(), "t": self.t, **rec}) + "\n")
+            f.write(json.dumps({"wall_utc": datetime.now(timezone.utc).isoformat(), "t": getattr(self, "t", 0.0), **rec},
+                               default=str) + "\n")
 
+    # ---------------- state access ----------------
+    def own_vessel(self, t: float | None = None) -> VesselState | None:
+        sp, t = self.spec, self.t if t is None else t
+        if sp.own.simulated:
+            s = self.own_state
+            lat, lon = sp.proj.to_latlon(s.x, s.y)
+            return VesselState(vessel_id=sp.own.vessel_id, t=t, lat=float(lat), lon=float(lon), sog_kn=s.u / KN, cog_deg=s.psi,
+                               heading_deg=s.psi, rot_deg_min=s.r * 60, is_own_ship=True, name=sp.own.name, dims=sp.own.dims,
+                               source=sp.origin if sp.origin != "official" else "official", quality="simulated",
+                               ship_type=sp.own.ship_type, track_id=sp.own.track_id, ship_class="tanker")
+        st = sp.traffic.state_of(sp.own.vessel_id, t)
+        if st is None:
+            return None
+        return st.model_copy(update={"is_own_ship": True, "name": sp.own.name})
+
+    def own(self) -> VesselState | None:
+        return self.own_vessel()
+
+    def targets(self, t: float | None = None) -> list[VesselState]:
+        t = self.t if t is None else t
+        tr = self.spec.traffic
+        if isinstance(tr, HistoricalTraffic):
+            return tr.states_at(t, exclude=self.spec.own.vessel_id)  # own track is never its own target
+        return tr.states_at(t)
+
+    def _kin(self, v: VesselState) -> OwnKin:
+        sp = self.spec
+        if sp.own.simulated:
+            s = self.own_state
+            return OwnKin(s.x, s.y, s.psi, s.r, s.u, "simulated")
+        x, y = sp.proj.to_xy(v.lat, v.lon)
+        crs = v.heading_deg if v.heading_deg is not None else v.cog_deg
+        return OwnKin(float(x), float(y), crs or 0.0, (v.rot_deg_min or 0.0) / 60, (v.sog_kn or 0.0) * KN, v.quality,
+                      course_known=crs is not None, speed_known=v.sog_kn is not None)
+
+    def _targets_arr(self, tgts: list[VesselState]) -> Targets:
+        p = self.spec.proj
+        xy = [p.to_xy(v.lat, v.lon) for v in tgts]
+        f = lambda vals: np.array([np.nan if a is None else a for a in vals], dtype=float)  # noqa: E731
+        return Targets(
+            ids=[v.vessel_id for v in tgts], x=np.array([float(a) for a, _ in xy]), y=np.array([float(b) for _, b in xy]),
+            cog=f([v.cog_deg if v.cog_deg is not None else v.heading_deg for v in tgts]), sog=f([v.sog_kn for v in tgts]),
+            rot=f([v.rot_deg_min for v in tgts]), length=f([v.dims.length_m if v.dims else None for v in tgts]),
+            quality=[v.quality for v in tgts], age=f([v.age_s or 0.0 for v in tgts]), names=[v.name or v.vessel_id for v in tgts])
+
+    def _tarr(self, t: float | None = None) -> tuple[Targets, np.ndarray, np.ndarray]:
+        """Vectorized targets (hot path): Targets + heading array + beam array."""
+        t = self.t if t is None else t
+        a = self.spec.traffic.arrays_at(t, exclude=self.spec.own.vessel_id)
+        x, y = self.spec.proj.to_xy(a.lat, a.lon)
+        x, y = np.atleast_1d(np.asarray(x, float)), np.atleast_1d(np.asarray(y, float))
+        cog = np.where(np.isnan(a.cog), a.hdg, a.cog)
+        psi = np.nan_to_num(np.where(np.isnan(a.hdg), cog, a.hdg), nan=0.0)
+        tg = Targets(ids=a.ids, x=x, y=y, cog=cog, sog=a.sog, rot=a.rot, length=a.length, quality=a.quality, age=a.age, names=a.names)
+        return tg, psi, a.beam
+
+    def _route_ref(self, x: float, y: float) -> tuple[float, float, float | None]:
+        """(base course, reference speed kn, xte) from the planned route."""
+        sp = self.spec.own
+        if sp.route is None:
+            return sp.base_course, sp.u_ref_kn, None
+        s, xte, _ = sp.route.project(np.array([x]), np.array([y]))
+        return float(sp.route.course_at(s)[0]), float(sp.route.speed_at(s, sp.u_ref_kn)[0]), float(xte[0])
+
+    # ---------------- stepping ----------------
     def step(self, n: int = 1) -> None:
         with self.lock:
-            dt = self.scenario.dt_s
+            sp = self.spec
+            dt = sp.dt_s
             for _ in range(n):
-                if self.t >= self.scenario.duration_s - 1e-9:
-                    self.status = SimStatus.finished
-                    self._log({"event": "finished"})
+                if self.t >= sp.duration_s - 1e-9 or self.status == SimStatus.finished:
+                    self._finish()
                     break
-                own = self.own()
-                if self.controller and own:
-                    d = self.controller.decide(own, [s for s in self.states.values() if not s.is_own_ship], self.t)
-                    if d:
-                        self.decisions.append(d)
-                        self._log({"event": "decision", **d.model_dump(mode="json")})
-                for vid, s in list(self.states.items()):
-                    self.states[vid] = self.dynamics.step(s, dt, None)
+                ov = self.own_vessel()
+                if ov is None:  # historical own ship left the data window
+                    self._finish("own ship has no data")
+                    break
+                kin = self._kin(ov)
+                base, uref, _ = self._route_ref(kin.x, kin.y)
+                use_captain = self.spec.ai_enabled or not sp.own.simulated
+                if use_captain:
+                    d = self.captain.decide(kin, self._tarr()[0], self.t, sp.own.route, self.mapview, base, uref,
+                                            sp.context_rules, advisory=not sp.own.simulated)
+                    self._audit_decision(d)
+                if sp.own.simulated:
+                    if self.spec.ai_enabled:
+                        psi_c, u_c, emer = self.captain.command(sp.own.route, kin.x, kin.y, base, uref)
+                    else:
+                        psi_c, u_c, emer = self._route_follow(kin.x, kin.y, base), uref, False
+                    self.own_state = step(self.own_state, psi_c, u_c * KN, sp.own.params, dt, emer)
                 self.t = round(self.t + dt, 9)
+                self._record(dt)
+                if sp.own.simulated and sp.own.route is not None:
+                    s, _, _ = sp.own.route.project(np.array([self.own_state.x]), np.array([self.own_state.y]))
+                    if s[0] >= sp.own.route.length - max(50.0, sp.own.params.length_m.value / 2):
+                        self.metrics.route_completed_t = self.t
+                        self._finish("route completed")
+                        break
 
+    def _route_follow(self, x, y, base):
+        sp = self.spec.own
+        if sp.route is None:
+            return base
+        look = self.spec.captain_cfg.lookahead_L * sp.params.length_m.value + 200
+        return float(sp.route.pursuit(np.array([x]), np.array([y]), look)[0][0])
+
+    def _finish(self, why: str = "duration reached") -> None:
+        if self.status != SimStatus.finished:
+            self.status = SimStatus.finished
+            self._log({"event": "finished", "reason": why, "metrics": self.metrics.summary()})
+
+    def _audit_decision(self, d: CaptainDecision) -> None:
+        # identity of a manoeuvre = action + offset (+ commanded speed reduction); the route's reference speed
+        # varies continuously and must not count as a new decision
+        key = (d.action.replace("resume_route", "keep_course"), d.course_offset_deg, self.captain.active.dspeed)
+        if key == self._last_dec_key:
+            return
+        self._last_dec_key = key
+        if self.audit:
+            self.metrics.manoeuvre_changes += 1
+        if d.action == "emergency":
+            self.metrics.emergencies += 1
+        if d.warnings:
+            self.metrics.emergency_warnings += 1
+        rec = {"t": d.t, "type": "decision", "action": d.action, "offset_deg": d.course_offset_deg, "target_sog_kn": d.target_sog_kn,
+               "situation": d.situation, "why": d.why_it_matters, "rules": d.rules, "selected_reason": d.selected_reason,
+               "rejected": [r.model_dump() for r in d.rejected], "confidence": d.confidence, "warnings": d.warnings,
+               "advisory_only": d.advisory_only}
+        self.audit.append(rec)
+        act = {"keep_course": NavAction.keep, "resume_route": NavAction.keep, "slow_down": NavAction.slow_down,
+               "emergency": NavAction.stop, "insufficient_data": NavAction.keep}.get(
+            d.action, NavAction.alter_starboard if "starboard" in d.action else NavAction.alter_port)
+        self.decisions.append(NavigationDecision(t=d.t, vessel_id=self.spec.own.vessel_id, action=act, target_heading_deg=d.target_heading_deg,
+                                                 target_sog_kn=d.target_sog_kn, rationale=d.selected_reason, rule_refs=d.rules))
+        self._log({"event": "decision", **rec})
+
+    def _record(self, dt: float) -> None:
+        """Metrics + risk timeline at current t (identical for every mode)."""
+        sp = self.spec
+        ov = self.own_vessel()
+        if ov is None:
+            return
+        kin = self._kin(ov)
+        tg, psi_all, beam_all = self._tarr()
+        near = np.hypot(tg.x - kin.x, tg.y - kin.y) <= sp.captain_cfg.consider_range_m
+        tg_n = tg.subset(near)
+        ass = self.captain.assess(kin, tg_n, self.t)
+        max_risk = max((a.risk_score for a in ass), default=0.0)
+        _, _, xte = self._route_ref(kin.x, kin.y)
+        if not sp.own.simulated and sp.own.route is not None:
+            xte = None  # historical own defines the route itself
+        map_known = None
+        if sp.nmap is not None:
+            map_known = sp.nmap.point_status(ov.lat, ov.lon).coverage == "known"
+        elif sp.origin == "official":
+            map_known = False
+        self.metrics.update(self.t, dt, (kin.x, kin.y), kin.psi, tg_n.x, tg_n.y, psi_all[near], tg_n.length, beam_all[near],
+                            tg_n.ids, max_risk, xte, map_known)
+        lvl_now = {a.target_id: a.risk_level.value for a in ass if a.risk_level.value in ("medium", "high", "critical")}
+        for tid, lv in lvl_now.items():
+            if self._last_levels.get(tid) != lv:
+                self.audit.append({"t": self.t, "type": "risk", "target": tid, "level": lv})
+        self._last_levels = lvl_now
+        step_n = int(round(self.t / sp.dt_s))
+        if step_n % max(1, int(round(5.0 / sp.dt_s))) == 0:
+            md = min((a.range_m for a in ass), default=None)
+            self.timeline.append({"t": self.t, "max_risk": round(max_risk, 3), "min_range_m": None if md is None else round(md, 1),
+                                  "n_targets": len(ass), "lat": round(ov.lat, 6), "lon": round(ov.lon, 6),
+                                  "xte_m": None if xte is None else round(xte, 1)})
+
+    # ---------------- clock ----------------
     def play(self, speed_factor: float | None = None) -> None:
         with self.lock:
             if speed_factor:
-                self.speed_factor = max(0.1, min(100.0, speed_factor))
+                self.speed_factor = max(0.1, min(120.0, speed_factor))
             if self.status in (SimStatus.ready, SimStatus.paused):
                 self.status = SimStatus.running
                 self._wall_anchor, self._sim_anchor = time.monotonic(), self.t
@@ -106,40 +359,68 @@ class SimSession:
                 self._log({"event": "pause"})
 
     def advance(self) -> None:
-        """Catch simulation up to wall clock (fixed dt steps => deterministic trajectory)."""
         with self.lock:
             if self.status != SimStatus.running or self._wall_anchor is None:
                 return
             target = self._sim_anchor + (time.monotonic() - self._wall_anchor) * self.speed_factor
-            n = int((target - self.t) / self.scenario.dt_s + 1e-9)
+            n = int((target - self.t) / self.spec.dt_s + 1e-9)
             if n > 0:
-                self.step(min(n, 10_000))
-
-    def own(self) -> VesselState | None:
-        return next((s for s in self.states.values() if s.is_own_ship), None)
+                self.step(min(n, 600))
+                if self.status == SimStatus.running and n > 600:  # cannot keep up: re-anchor, never skip physics
+                    self._wall_anchor, self._sim_anchor = time.monotonic(), self.t
 
     def clock(self) -> SimClockState:
-        return SimClockState(t=self.t, dt_s=self.scenario.dt_s, duration_s=self.scenario.duration_s,
-                             speed_factor=self.speed_factor, status=self.status, epoch_utc=self.scenario.epoch_utc)
+        return SimClockState(t=self.t, dt_s=self.spec.dt_s, duration_s=self.spec.duration_s, speed_factor=self.speed_factor,
+                             status=self.status, epoch_utc=self.spec.epoch_utc)
 
+    # ---------------- frame ----------------
     def frame(self) -> VizFrame:
         with self.lock:
             self.advance()
-            vessels = list(self.states.values())
-            own = self.own()
-            cpa = [compute_cpa(own, v) for v in vessels if own and v.vessel_id != own.vessel_id]
-            risks = self._map_checks(vessels)
-            return VizFrame(t=self.t, clock=self.clock(), vessels=vessels, cpa=cpa, risks=risks,
-                            decisions=self.decisions[-10:], origin=self.scenario.origin)
+            sp = self.spec
+            own = self.own_vessel()
+            vessels: list[VesselState] = []
+            cpa: list[CpaResult] = []
+            ass = []
+            if own is not None:
+                kin = self._kin(own)
+                tg, _, _ = self._tarr()
+                rng = np.hypot(tg.x - kin.x, tg.y - kin.y)
+                in_view = {tid for tid, r in zip(tg.ids, rng) if r <= sp.view_range_m}
+                tr = sp.traffic
+                if isinstance(tr, HistoricalTraffic):
+                    tgts = [st for st in (tr.state_of(v, self.t) for v in tg.ids if v in in_view) if st is not None]
+                else:
+                    tgts = [v for v in self.targets() if v.vessel_id in in_view]
+                vessels = [own] + tgts
+                near = rng <= sp.captain_cfg.consider_range_m
+                near_ids = {tid for tid, m in zip(tg.ids, near) if m}
+                ass = self.captain.assess(kin, tg.subset(near), self.t)
+                cpa = [CpaResult(own_id=own.vessel_id, target_id=a.target_id, t=self.t, range_m=a.range_m, bearing_deg=a.bearing_deg,
+                                 cpa_m=a.cpa_m, tcpa_s=a.tcpa_s, diverging=a.tcpa_s < 0) for a in ass]
+                near_v = [own] + [v for v in tgts if v.vessel_id in near_ids]
+            else:
+                near_v = []
+            risks = self._map_checks(near_v)
+            for a in ass:
+                if a.risk_level.value in ("medium", "high", "critical"):
+                    risks.append(RiskEvent(t=self.t, kind=RiskKind.collision, level=a.risk_level, score=a.risk_score,
+                                           vessel_id=sp.own.vessel_id, other_id=a.target_id,
+                                           message=f"{a.encounter}: CPA {a.cpa_m:.0f} m, TCPA {a.tcpa_s:.0f} s"))
+            show_captain = sp.ai_enabled or not sp.own.simulated
+            return VizFrame(t=self.t, clock=self.clock(), vessels=vessels, cpa=cpa, risks=risks, decisions=self.decisions[-10:],
+                            origin=sp.origin, mode=sp.mode, notice=sp.notice, assessments=ass,
+                            captain=self.captain.last if show_captain else None, metrics=self.metrics.summary())
 
     def _map_checks(self, vessels: list[VesselState]) -> list[RiskEvent]:
         out: list[RiskEvent] = []
+        nmap = self.spec.nmap
         for v in vessels:
-            if self.nmap is None:
+            if nmap is None:
                 out.append(RiskEvent(t=self.t, kind=RiskKind.coverage, level=RiskLevel.unknown, vessel_id=v.vessel_id,
                                      message="No nautical map loaded: grounding risk UNKNOWN"))
                 continue
-            ps = self.nmap.point_status(v.lat, v.lon)
+            ps = nmap.point_status(v.lat, v.lon)
             if ps.coverage == "unknown":
                 out.append(RiskEvent(t=self.t, kind=RiskKind.coverage, level=RiskLevel.unknown, vessel_id=v.vessel_id,
                                      message="Position outside map coverage: treated as UNKNOWN, not safe"))
@@ -161,4 +442,53 @@ class SimSession:
         return out
 
     def utc_at(self, t: float) -> datetime:
-        return self.scenario.epoch_utc + timedelta(seconds=t)
+        return self.spec.epoch_utc + timedelta(seconds=t)
+
+    def run_to_end(self, max_steps: int = 1_000_000) -> dict:
+        with self.lock:
+            n = 0
+            while self.status != SimStatus.finished and n < max_steps:
+                self.step(1)
+                n += 1
+            return self.metrics.summary()
+
+
+# ---------------------------------------------------------------------------
+# synthetic scenario builder (P1 compatible constructor)
+# ---------------------------------------------------------------------------
+def synthetic_spec(scenario: Scenario, nmap: NauticalMap | None, ai_enabled: bool = False, profile: dict | None = None) -> SessionSpec:
+    own_v = next((v for v in scenario.vessels if v.is_own_ship), scenario.vessels[0])
+    others = [v for v in scenario.vessels if v is not own_v]
+    ini = own_v.initial
+    proj = LocalProjection(ini.lat, ini.lon)
+    dims = own_v.dims or ini.dims or VesselDimensions()
+    params = TankerParams.from_sources(dims.length_m, dims.beam_m, dims.draught_m, profile)
+    crs = ini.cog_deg if ini.cog_deg is not None else (ini.heading_deg or 0.0)
+    sog = ini.sog_kn or 0.0
+    if own_v.route:
+        xy = np.array([proj.to_xy(a, b) for a, b in own_v.route], dtype=float)
+        route = Route(np.vstack([[0.0, 0.0], xy]))
+    else:  # straight planned track along the initial course, long enough for the whole scenario
+        d = max(sog * KN * scenario.duration_s * 1.5, 2000.0)
+        route = Route(np.array([[0.0, 0.0], [d * np.sin(np.radians(crs)), d * np.cos(np.radians(crs))]]))
+    init = ShipState(0.0, 0.0, crs, 0.0, sog * KN)
+    tgt_states = [v.initial.model_copy(update={"vessel_id": v.vessel_id, "name": v.name or v.initial.name,
+                                               "dims": v.dims or v.initial.dims, "source": scenario.origin}) for v in others]
+    rules = ["COLREG-9"]
+    if nmap is not None and nmap.by_layer.get("tss_lane"):
+        rules.append("COLREG-10")
+    return SessionSpec(
+        session_id=scenario.scenario_id, title=scenario.title, mode="synthetic_sim", origin=scenario.origin,
+        epoch_utc=scenario.epoch_utc, duration_s=scenario.duration_s, dt_s=scenario.dt_s, seed=scenario.seed,
+        own=OwnSpec(own_v.vessel_id, own_v.name or ini.name, params, dims, True, init, route, crs, sog),
+        traffic=ConstantVelocityTraffic(tgt_states, proj), proj=proj, nmap=nmap, ai_enabled=ai_enabled,
+        context_rules=rules, notice="SENTETİK SENARYO — gerçek trafik/coğrafya değildir",
+        meta={"scenario_title": scenario.title})
+
+
+class SimSession(Session):
+    """P1-compatible: SimSession(scenario, nmap, log_dir[, ai_enabled])."""
+
+    def __init__(self, scenario: Scenario, nmap: NauticalMap | None, log_dir: Path, dynamics=None, controller=None,
+                 ai_enabled: bool = False, profile: dict | None = None):
+        super().__init__(synthetic_spec(scenario, nmap, ai_enabled, profile), log_dir)

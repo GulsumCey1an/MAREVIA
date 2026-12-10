@@ -67,6 +67,8 @@ def _tname(v: Any) -> str:
 
 def guess_role(path: Path, keys: set[str], layout: str, list_key: str | None) -> str:
     name = path.name.lower()
+    if list_key == "vessels" and "track_id" in keys and "positions" in keys:
+        return "official_ais_nested"
     if list_key == "features" or "geometry.type" in keys or name.endswith(".geojson"):
         return "nautical_map"
     if "scenario" in name or {"scenario_id", "vessels"} <= keys:
@@ -110,6 +112,8 @@ def inspect_file(path: Path, sample: int = 2000) -> SchemaReport:
     ]
     mapping, conf = propose_mapping([f.path for f in fields])
     role = guess_role(path, set(stats), layout, list_key)
+    if role == "official_ais_nested":
+        notes.append("Resmî iç içe AIS şeması (vessels[].positions[]): 'Gerçek AIS' sekmesinden içe aktarın; genel normalizasyon kullanılmaz.")
     if role == "ais":
         missing = [c for c in ("mmsi", "timestamp", "lat", "lon") if c not in mapping]
         if missing:

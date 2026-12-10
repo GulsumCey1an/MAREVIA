@@ -16,6 +16,7 @@ export function DatasetPanel({ onShowMap, onTracks, onError, notify }: {
   const [schema, setSchema] = useState<SchemaReport | null>(null);
   const [report, setReport] = useState<ValidationReport | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
+  const [normalized, setNormalized] = useState<Set<string>>(new Set());
   const fileRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(() => api.datasets().then(setList).catch(onError), [onError]);
@@ -41,7 +42,7 @@ export function DatasetPanel({ onShowMap, onTracks, onError, notify }: {
         <input ref={fileRef} type="file" accept=".json,.jsonl,.ndjson,.geojson,.gz,.zip" disabled={progress !== null}
           onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
         {progress !== null && <div className="bar"><div style={{ width: `${Math.round(progress * 100)}%` }} /></div>}
-        <p className="hint">Resmi veriler: <code>data/official/&lt;sürüm&gt;/</code> klasörüne kopyalayın. Ham dosyalar değiştirilmez.</p>
+        <p className="hint">Resmî veriler: <code>data/official/&lt;sürüm&gt;/</code> klasörüne kopyalayın; resmî günlük AIS dosyaları “Gerçek AIS” sekmesinden içe aktarılır. Ham dosyalar değiştirilmez.</p>
       </div>
       {list === null && <div className="loading">Veri setleri yükleniyor…</div>}
       {list?.length === 0 && <div className="empty">Veri seti bulunamadı.</div>}
@@ -65,9 +66,9 @@ export function DatasetPanel({ onShowMap, onTracks, onError, notify }: {
                     {isMap(f.rel_path)
                       ? <button disabled={!!busy} onClick={() => onShowMap(d.dataset_id)}>Haritada göster</button>
                       : <>
-                        <button disabled={!!busy} onClick={() => run(k + "n", async () => { setSchema(null); setReport(await api.normalize(d.dataset_id, f.rel_path)); })}>
+                        <button disabled={!!busy} onClick={() => run(k + "n", async () => { setSchema(null); setReport(await api.normalize(d.dataset_id, f.rel_path)); setNormalized((x) => new Set(x).add(k)); })}>
                           {busy === k + "n" ? "İşleniyor…" : "Normalize et"}</button>
-                        <button disabled={!!busy} onClick={() => run(k + "t", async () => onTracks(f.rel_path, d.origin, await api.tracks(d.dataset_id, f.rel_path)))}>
+                        <button disabled={!!busy || !normalized.has(k)} title={normalized.has(k) ? "Normalize edilmiş izleri haritada göster" : "Önce “Normalize et”"} onClick={() => run(k + "t", async () => onTracks(f.rel_path, d.origin, await api.tracks(d.dataset_id, f.rel_path)))}>
                           {busy === k + "t" ? "…" : "İzler"}</button>
                       </>}
                   </div>

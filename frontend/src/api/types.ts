@@ -8,6 +8,9 @@ export interface VesselState {
   vessel_id: string; t: number; lat: number; lon: number;
   sog_kn?: number | null; cog_deg?: number | null; heading_deg?: number | null;
   is_own_ship: boolean; name?: string | null; dims?: VesselDimensions | null; source: DataOrigin;
+  rot_deg_min?: number | null; ship_type?: number | null;
+  quality?: "measured" | "interpolated" | "stale" | "simulated"; age_s?: number | null;
+  track_id?: string | null; ship_class?: string | null;
 }
 export type SimStatus = "idle" | "ready" | "running" | "paused" | "finished";
 export interface SimClockState {
@@ -22,10 +25,56 @@ export interface RiskEvent {
   t: number; kind: string; level: RiskLevel; score?: number | null; vessel_id: string; other_id?: string | null; message: string;
 }
 export interface NavigationDecision { t: number; vessel_id: string; action: string; rationale: string; }
+export type SessionMode = "synthetic_sim" | "historical_replay" | "counterfactual";
+export interface TargetAssessment {
+  target_id: string; range_m: number; bearing_deg: number; relative_bearing_deg: number; cpa_m: number; tcpa_s: number;
+  predicted_min_dist_m?: number | null; predicted_t_min_s?: number | null; domain_index?: number | null;
+  encounter: string; own_role: string; rules: string[]; risk_score: number; risk_level: RiskLevel;
+  data_quality: string; uncertain: boolean; note?: string | null;
+}
+export interface RejectedOption { label: string; cost: number | null; reason: string; }
+export interface PredPoint { tau: number; risk: number; min_dist_m?: number | null; }
+export interface CaptainDecision {
+  t: number; action: string; course_offset_deg: number; target_heading_deg: number | null; target_sog_kn: number | null;
+  situation: string; why_it_matters: string; rules: string[]; selected_reason: string; rejected: RejectedOption[];
+  confidence: number; confidence_factors: Record<string, number>; uncertainties: string[]; warnings: string[];
+  advisory_only: boolean; prediction: PredPoint[]; cost?: number | null;
+}
+export type Metrics = Record<string, number | string | null | string[]>;
 export interface VizFrame {
   t: number; clock: SimClockState; vessels: VesselState[]; cpa: CpaResult[]; risks: RiskEvent[];
   decisions: NavigationDecision[]; origin: DataOrigin;
+  mode?: SessionMode; notice?: string | null; assessments?: TargetAssessment[]; captain?: CaptainDecision | null;
+  metrics?: Metrics | null;
 }
+export interface ParamInfo { value: number; source: string; note: string; }
+export interface SessionInfo {
+  session_id: string; title: string; mode: SessionMode; origin: DataOrigin; ai_enabled: boolean; notice: string | null;
+  duration_s: number; epoch_utc: string; meta: Record<string, unknown>;
+  own: { id: string; name: string | null; params: Record<string, ParamInfo> }; map: "synthetic" | "official" | "none";
+}
+export interface OfficialDataset { dataset_id: string; version: string; raw_files: number; ingested_days: number; pending_files: number; raw_bytes: number; }
+export interface OfficialDay { date: string; vessels: number; tankers: number; positions: number; usable: number; transits_complete: number; transits_partial: number; }
+export interface Transit {
+  date: string; track_id: number; status: "complete_by_gates" | "partial"; reasons: string[]; t_south: number | null; t_north: number | null;
+  duration_s: number | null; max_gap_s: number | null; northward_fraction: number | null; sog_median: number | null; spans_midnight: boolean;
+}
+export interface TankerRow {
+  track_id: number; ship_type: number | null; ais_class: string | null; length_m: number | null; beam_m: number | null; draft_m: number | null;
+  n_points: number; t_first: number; t_last: number; transit: Transit | null;
+}
+export interface Job<T = unknown> { id: string; kind: string; status: "running" | "done" | "error"; progress: string; result: T | null; error: string | null; seconds?: number; }
+export interface TimelinePoint { t: number; max_risk: number; min_range_m: number | null; n_targets: number; lat?: number; lon?: number; xte_m?: number | null; }
+export interface Variant { label: string; mode: SessionMode; ai_enabled: boolean; metrics: Metrics; decision_changes: number; timeline: TimelinePoint[]; track: [number, number][]; compute_s: number; log: string; }
+export interface Comparison { created_utc: string; variants: Variant[]; summary: string[]; fairness: string; limitations: string[]; session_id: string; saved_as?: string; }
+export interface WhatIfPlan {
+  label: string; offset_deg: number; speed_kn: number; min_domain_index: number | null; min_dist_m: number | null;
+  targets: { target_id: string; min_dist_m: number; t_min_s: number; min_domain_index: number }[];
+  timeline: PredPoint[]; map: { known_fraction: number; hazard: boolean | null; separation_zone: boolean | null; note?: string }; track: [number, number][];
+}
+export interface WhatIf { t: number; horizon_s: number; hold_s: number; plans: WhatIfPlan[]; assumptions: string; }
+export interface Heatmap { t: number; cell_m: number; horizon_s: number; cells: [number, number, number][]; note: string; }
+export interface AuditItem { t: number; type: string; [k: string]: unknown; }
 export interface FileInfo { rel_path: string; size_bytes: number; sha256: string; suffix: string; }
 export interface DatasetInfo {
   dataset_id: string; origin: DataOrigin; version: string; root: string; files: FileInfo[];
@@ -47,4 +96,4 @@ export interface ScenarioEntry {
 export interface MapLayers {
   dataset_id: string; synthetic: boolean; bounds: number[] | null; layers: Record<string, GeoJSON.FeatureCollection>;
 }
-export interface Health { status: string; version: string; config_version: string; python: string; session: string | null; session_map: string | null; }
+export interface Health { status: string; version: string; config_version: string; python: string; session: string | null; session_mode?: SessionMode | null; session_map: string | null; }

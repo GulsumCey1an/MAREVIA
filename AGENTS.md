@@ -13,10 +13,21 @@ Competition: EGETHON 2026. Final vessel + scenarios Saturday 09:00, submission 1
 - No fabricated metrics, results or test passes. UI shows only computed values; unimplemented features say so.
 - Internet access is allowed (decision of 2026-12-10). Offline operation is optional, but the demo must not depend on a single online service.
 - No LLM APIs / paid services. No model training before official data.
+- Official AIS (v1.0, nested daily JSON) is ingested only through `data/official_ais.py` (bounded, resumable, disk check).
+  Never load whole daily files into an LLM context or print raw records; use compact aggregates.
+- Historical AIS is never presented as live. Replay = advisory captain only; counterfactual = simulated own ship,
+  non-reactive historical targets. Label both in UI, reports and docs.
+- Never combine a synthetic map with official AIS (`build_replay_spec` refuses it).
+- Every model parameter carries a source label: `measured_ais` | `ais_static` | `assumed`.
+- AI vs baseline comparisons must use identical initial conditions and the same metric code; report results as they are.
 
 ## Conventions
 - Units: knots, degrees true, metres, UTC; sim time = seconds since scenario epoch.
 - Interfaces: `backend/marevia/core/models.py` <-> `frontend/src/api/types.ts` (keep in sync).
-- Extension points: `simulation.engine.Dynamics` (P2 ship model), `simulation.engine.Controller` (P2 AI captain).
+- P2 modules: `dynamics/tanker.py` (ship model), `navigation/{colreg,route,captain}.py` (explainable captain),
+  `risk/scoring.py` (domain + risk), `simulation/{engine,traffic,replay,metrics,analysis}.py`, `geo/environment.py`
+  (bathymetry/current/weather adapters, unknown by default), `analytics/{transits,official_reports}.py`, `api/p2_routes.py`.
+- Captain tuning: change `CaptainConfig` defaults only with a re-run of the synthetic regression (tests) and the real
+  counterfactual evaluation; record the numbers in P2_REPORT.md / TEST_RESULTS.md.
 - Verify: `scripts\test.ps1` (pytest + tsc + vite build). Update TEST_RESULTS.md with real output only.
 - Keep PROJECT_STATUS.md current (done / open issues / next steps) at the end of each session.

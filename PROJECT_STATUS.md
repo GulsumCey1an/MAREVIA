@@ -1,45 +1,52 @@
 # PROJECT_STATUS — MAREVIA
 
-Last update: 2026-12-10 · Phase: **P1 complete (fixes verified, repository pushed), waiting for approval for P2**
+Last update: 2026-12-11 · Phase: **P2 complete, waiting for approval for P3** · Version `0.2.0-p2` (config `p2.0`)
 
 ## Environment (measured)
-Win10 Pro · i7-13620H · 15.7 GB RAM · RTX 4060 Laptop 8 GB (driver 596.21; no CUDA toolkit/nvcc; torch 2.8.0+**cpu**)
-· **17 GB free disk (low)** · Python 3.11.6 (+3.13) · Node 26.13 / npm 11.20 · Docker 29.9 · Git 2.50 · `gh` not installed
-(GitHub auth through Git Credential Manager, account GulsumCey1an).
+Win10 Pro · i7-13620H · 15.7 GB RAM · RTX 4060 Laptop 8 GB (no CUDA toolkit; torch CPU) · **~11.6 GB free disk** ·
+Python 3.11.6 · Node 26.13 / npm 11.20 · Git 2.50 · `gh` not installed (GitHub auth through Git Credential Manager).
 
-## P1 — done
-- Modular backend: core / data / geo / analytics / risk / simulation, plus P2–P3 extension points.
-- Data: streaming JSON reader (NDJSON, top-level array, object+list, gzip), schema inspection, alias-based AIS mapping
-  proposals with confidence and override support, unit/sentinel/AIS-raw-coordinate handling, MMSI flagging,
-  batched parquet normalization, validation report, sha256 provenance, version folders, safe zip extraction.
-- Nautical map: GeoJSON adapter, STRtree queries; outside coverage and uncharted depth are reported as `unknown`.
-- Simulation: deterministic fixed-dt session, constant-velocity kinematics, exact CPA/TCPA, map checks
-  (land / depth < draught / separation zone / obstacle), JSONL log, play/pause/step/reset.
-- Dashboard: offline MapLibre (no tiles, glyphs or CDN), vessel arrows with true-scale hull, 6-minute vectors, CPA lines,
-  dataset upload/schema/normalize/track view, scenario selection, simulation controls, vessel panel, CPA/TCPA + risk event panel,
-  base Three.js bridge view (relative positions match the 2D map), data-origin badges, error toasts, loading states.
-- Scripts: setup/start(demo|dev)/test. Pinned Python requirements and package-lock.
+## P1 — done (see git history)
+Data registry/provenance, streaming JSON + schema inspection + AIS normalization, GeoJSON nautical map (unknown outside
+coverage), deterministic simulation, CPA/TCPA, offline MapLibre + Three.js dashboard, scripts.
 
-## Architecture decisions
-1. Raw data is read-only. Derived output goes to `data/derived`. New versions go in new folders (v1.0 → v1.1 → final), with no code changes.
-2. Data origin is set by folder location, not by file content. The UI always shows the origin.
-3. Official schemas are not assumed. Unknown scenario files are listed as `needs_adapter`, and unknown map formats return a 422 error.
-4. Frames come from polling (200 ms). One `VizFrame` contract feeds both 2D and 3D.
-5. Sim time advances in fixed dt steps, so a run is reproducible regardless of wall-clock speed.
-6. Demo runs as one process: FastAPI serves `frontend/dist`.
-7. Internet access is allowed and offline operation is optional (user decision). For realism, an online basemap or bathymetry layer can be added in P3, with an offline fallback.
-8. Git: private `GulsumCey1an/MAREVIA`, branch `main`. Datasets, secrets, node_modules, .venv and dist are excluded.
+## P2 — done
+- **Official AIS v1.0** (53 daily nested JSON, 2.02 GB): `data/official_ais.py` ingestion (per file, resumable, disk guard,
+  sha256 manifest), record quality bitmask, sentinels → unavailable, tanker = type 80–89. Output `data/derived/official.v1.0/ais_v1/`.
+  Result: 14,999,522 positions (99.88 % usable), 3,038 tracks, 498 tanker tracks.
+- **Transits** (`analytics/transits.py`): gate evidence + gap/duration/progress → 466 complete, 38 partial northbound tanker transits.
+- **Reports** (`analytics/official_reports.py`, cached by `REPORT_VERSION` r1.3): quality, track-id linkage, measured tanker
+  profile (466 transits), empirical ship domain (465 transits).
+- **Simulation** (`simulation/engine.py` Session): modes `synthetic_sim`, `historical_replay` (advisory captain), `counterfactual`
+  (simulated own tanker, non-reactive historical traffic); fixed dt; JSONL log + audit trail; metrics (`metrics.py`, service craft
+  50/52/53 counted separately); heatmap / what-if / comparison / reports (`analysis.py`).
+- **Tanker model** `dynamics/tanker.py` (source-labelled params); **captain** `navigation/captain.py` (COLREG + domain + map +
+  unknown-water corridor + minimal intervention + hysteresis, full explanation); `navigation/colreg.py`, `navigation/route.py`,
+  `risk/scoring.py`; environment adapters `geo/environment.py` (unknown by default).
+- **API** `api/p2_routes.py` (official, replay, jobs, analysis, report). **Dashboard**: Sentetik / Gerçek AIS / Kalite / Veri tabs,
+  captain panel, analysis drawer (timeline, AI vs baseline, what-if, audit, params/report), risk field, route, optional OSM basemap.
+- Docs: README, USER_GUIDE_TR.md (Turkish operator/jury guide), P2_REPORT.md (Turkish phase report).
+
+## Architecture decisions (P2 additions)
+9. Official daily files are not normalized through the P1 path (422); they go through `OfficialStore` (bounded, resumable).
+10. Historical data is never "live": replay = advisory captain; counterfactual labelled in UI, reports and API notice.
+11. Synthetic map + official AIS is refused. Without an official chart, grounding = UNKNOWN; the captain treats water outside
+    ±200 m of the recorded (sailed) track as unknown (penalised), never as safe.
+12. Each parameter carries `measured_ais` / `ais_static` / `assumed`. Comparisons run variants with identical initial
+    conditions and the same metric code; results are reported as they are (including AI-worse cases).
+13. Long work (ingest, comparison) runs as background jobs (`/api/jobs/{id}`); the UI polls.
 
 ## Open issues / risks
-- Official data schema is still unknown (V1.0 pending). Adapter aliases will need extending when it arrives.
-- Deduplication happens within each 200k-row batch; full deduplication per track will be done in P2 analytics.
-- Large-data throughput: 1M records (142 MB) normalized in 5.9 s, peak RSS ~500 MB. 53 days of data → estimated minutes.
-- Low disk space (17 GB): watch derived parquet size.
-- JS bundle is ~1.9 MB (three + maplibre). Not a problem offline; code-splitting can be done in P4.
-- CUDA torch is not installed. Do not install it until P2 needs it (disk).
-- ~~npm ci broke when dev servers held file locks~~ → FIXED: `setup.ps1` stops the servers itself and retries once.
-- The synthetic scenario's ferry runs aground on the bank around t≈240 s. This is intentional: it demonstrates detection under constant velocity.
+- **Real-data AI is worse than the unassisted baseline on aggregate** (12 transits: critical-risk time +27 %, collisions 8 → 13; P2_REPORT.md §4): historical targets do not react, so the unassisted run (which
+  follows the recorded track) is structurally favoured; AI deviations can create artificial encounters. Needs reactive targets (P3).
+- No official map/bathymetry/current yet → grounding UNKNOWN; the Bosphorus current is not modelled.
+- Default domain is larger ahead than measured practice (2.5L vs 5th percentile 1.52L); small-craft factor 0.5 is not supported
+  by the measurement (ratio 1.03). Kept as assumed; calibrate in P3.
+- Comparison costs ~1.5–3 min per real transit; evaluation so far covers 12 transits.
+- Disk: ~11.6 GB free; derived official data is small (parquet), logs grow per session (`data/logs`, safe to delete).
+- JS bundle ~1.9 MB (three + maplibre); code-splitting in P4.
+- Synthetic s02 shows a Rule 2(b) port turn (starboard predicted shallow water on the synthetic map); shown with an explicit warning.
 
-## Next (P2, awaiting approval)
-AIS behaviour learning (tanker speed/lane profiles), tanker manoeuvring model (`Dynamics`), AI captain (`Controller`:
-COLREG + TSS + grounding/bridge clearance), COLREG-aware risk scoring, official scenario adapter.
+## Next (P3, awaiting approval)
+Official map/scenario adapters when provided; current model; reactive COLREG target agents for fair counterfactuals;
+domain calibration from the empirical measurement; batch evaluation over all 466 transits; AR overlays in the bridge view.

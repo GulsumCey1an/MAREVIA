@@ -1,0 +1,98 @@
+{
+ "scenario_id": "syn_p2_head_on_collision_course",
+ "title": "SYNTHETIC P2 - head-on collision course in own lane (CPA ~0)",
+ "origin": "synthetic",
+ "epoch_utc": "2026-01-01T06:00:00+00:00",
+ "duration_s": 900,
+ "dt_s": 1.0,
+ "seed": 20260,
+ "description": "SYNTHETIC FIXTURE - not official competition data, not real geography, not for navigation",
+ "vessels": [
+  {
+   "vessel_id": "999000011",
+   "name": "SYN TANKER DELTA",
+   "is_own_ship": true,
+   "dims": {
+    "length_m": 183.0,
+    "beam_m": 32.2,
+    "draught_m": 11.5
+   },
+   "initial": {
+    "vessel_id": "999000011",
+    "t": 0,
+    "lat": 41.0016,
+    "lon": 28.9972,
+    "sog_kn": 8.0,
+    "cog_deg": 10.678,
+    "heading_deg": 10.678,
+    "name": "SYN TANKER DELTA"
+   },
+   "route": [
+    [
+     41.0016,
+     28.9972
+    ],
+    [
+     41.039142,
+     29.006641
+    ],
+    [
+     41.078815,
+     29.041355
+    ],
+    [
+     41.078934,
+     29.04145
+    ],
+    [
+     41.079061,
+     29.041536
+    ],
+    [
+     41.079195,
+     29.04161
+    ],
+    [
+     41.119195,
+     29.06161
+    ],
+    [
+     41.119336,
+     29.061673
+    ],
+    [
+     41.119483,
+     29.061724
+    ],
+    [
+     41.169278,
+     29.076663
+    ],
+    [
+     41.229093,
+     29.111555
+    ]
+   ]
+  },
+  {
+   "vessel_id": "999000012",
+   "name": "SYN TANKER ECHO (ters y\u00f6n)",
+   "is_own_ship": false,
+   "dims": {
+    "length_m": 150.0,
+    "beam_m": 24.0,
+    "draught_m": 9.0
+   },
+   "initial": {
+    "vessel_id": "999000012",
+    "t": 0,
+    "lat": 41.038,
+    "lon": 29.0063,
+    "sog_kn": 9.0,
+    "cog_deg": 190.678,
+    "heading_deg": 190.678,
+    "name": "SYN TANKER ECHO (ters y\u00f6n)"
+   }
+  }
+ ]
+}

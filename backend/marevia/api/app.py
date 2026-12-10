@@ -22,7 +22,8 @@ from ..data.registry import Registry
 from ..data.schema import SchemaReport, inspect_file
 from ..geo.nautical_map import NauticalMap, PointStatus
 from ..simulation import scenarios as scen
-from ..simulation.engine import SimSession
+from ..simulation.engine import Session, synthetic_spec
+from .p2_routes import _session_info, register_p2
 
 
 class NormalizeRequest(BaseModel):
@@ -32,6 +33,7 @@ class NormalizeRequest(BaseModel):
 
 class LoadRequest(BaseModel):
     scenario_id: str
+    ai_enabled: bool = False
 
 
 class PlayRequest(BaseModel):
@@ -91,7 +93,8 @@ def create_app(s: Settings | None = None) -> FastAPI:
             dirs[name] = d.exists() and d.is_dir()
         return {"status": "ok", "version": __version__, "config_version": CONFIG_VERSION,
                 "python": platform.python_version(), "dirs": dirs,
-                "session": state["session"].scenario.scenario_id if state["session"] else None,
+                "session": state["session"].spec.session_id if state["session"] else None,
+                "session_mode": state["session"].spec.mode if state["session"] else None,
                 "session_map": state["map_ds"]}
 
     # ---------- datasets ----------
@@ -136,6 +139,10 @@ def create_app(s: Settings | None = None) -> FastAPI:
     def normalize(dataset_id: str, body: NormalizeRequest, file: str = Query(...)):
         p = file_or_404(dataset_id, file)
         sha = next(f.sha256 for f in ds_or_404(dataset_id).files if f.rel_path == file)
+        with open(p, "rb") as fh:
+            head = fh.read(8192)
+        if b'"vessels"' in head and b'"positions"' in head and b'"track_id"' in head:
+            raise HTTPException(422, "Resmî iç içe AIS şeması: bu dosya 'Gerçek AIS' sekmesindeki 'İçe aktar' ile işlenir.")
         try:
             hints = UnitHints(**(body.hints or {}))
             return normalize_ais_file(p, dataset_id, sha, reg.dataset_dir(dataset_id), s, body.mapping, hints)
@@ -146,7 +153,7 @@ def create_app(s: Settings | None = None) -> FastAPI:
     def report(dataset_id: str, file: str = Query(...)):
         rp = reg.dataset_dir(dataset_id) / "ais" / Path(file).stem / "report.json"
         if not rp.exists():
-            raise HTTPException(404, "not normalized yet")
+            raise HTTPException(404, "Doğrulama raporu yok: dosya henüz normalize edilmedi.")
         return ValidationReport.model_validate_json(rp.read_text(encoding="utf-8"))
 
     @app.get("/api/datasets/{dataset_id}/tracks")
@@ -154,14 +161,14 @@ def create_app(s: Settings | None = None) -> FastAPI:
         try:
             return ais_analytics.tracks_geojson(reg.dataset_dir(dataset_id), Path(file).stem, max_tracks, mmsi=mmsi)
         except FileNotFoundError:
-            raise HTTPException(404, "not normalized yet")
+            raise HTTPException(409, "Bu dosya henüz normalize edilmedi: önce 'Normalize et' düğmesini kullanın.")
 
     @app.get("/api/datasets/{dataset_id}/summary")
     def ais_summary(dataset_id: str, file: str = Query(...)):
         try:
             return ais_analytics.summary(reg.dataset_dir(dataset_id), Path(file).stem)
         except FileNotFoundError:
-            raise HTTPException(404, "not normalized yet")
+            raise HTTPException(409, "Bu dosya henüz normalize edilmedi: önce 'Normalize et' düğmesini kullanın.")
 
     # ---------- maps ----------
     @app.get("/api/maps")
@@ -204,11 +211,17 @@ def create_app(s: Settings | None = None) -> FastAPI:
             raise HTTPException(422 if e else 404, f"scenario not loadable: {e.error if e else 'not found'}")
         map_ds = sc.map_dataset_id or body.scenario_id.split("/")[0]
         nm = load_map(map_ds)
+        prof = state["profile_any"]()
+
+        def factory(mode="synthetic_sim", ai=None):
+            return synthetic_spec(sc, nm, body.ai_enabled if ai is None else ai, prof)
         with lock:
-            state["session"] = SimSession(sc, nm, s.logs_dir)
+            state["session"] = Session(factory(), s.logs_dir)
             state["map_ds"] = map_ds if nm else None
+            state["factory"] = factory
+            state["comparison"] = None
         return {"scenario": sc.model_dump(mode="json"), "map_dataset_id": map_ds if nm else None,
-                "frame": state["session"].frame().model_dump(mode="json")}
+                "session": _session_info(state["session"]), "frame": state["session"].frame().model_dump(mode="json")}
 
     @app.post("/api/sim/play")
     def sim_play(body: PlayRequest):
@@ -236,6 +249,8 @@ def create_app(s: Settings | None = None) -> FastAPI:
     @app.get("/api/sim/frame")
     def sim_frame():
         return session().frame()
+
+    register_p2(app, s, reg, state, load_map, ds_or_404)
 
     dist = REPO_ROOT / "frontend" / "dist"
     if dist.exists():

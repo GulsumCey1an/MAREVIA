@@ -1,5 +1,18 @@
 # TEST_RESULTS (real output only)
 
+## 2026-12-11 — P2
+| Check | Result |
+|---|---|
+| `scripts\test.ps1` | **70 passed** (31 P1 + 39 P2) in 26 s, tsc + vite build OK, `ALL CHECKS PASSED` |
+| Official ingest v1.0 | 53/53 files OK, 0 errors; 14,999,522 positions, 14,981,205 usable; 466 complete + 38 partial northbound tanker transits (reports r1.3) |
+| E2E API smoke (`start.ps1` server, real data) | health 0.2.0-p2; official days 53; 2026-09-02: 15 tankers / 13 complete; historical replay load 0.1 s, advisory captain, `POST /api/sim/ai` → 409; counterfactual load + 600 s; timeline/audit/route/heatmap/params/info 200; what-if 200; quality 200; compare job done in 91 s (3 variants); report md 200 |
+| E2E synthetic | load s02 + step 120 s: captain `alter_port_slow` with Rule 2(b) warning (starboard predicts synthetic shallow water); 404s for unknown dataset/job |
+| Headless Chrome | dashboard with counterfactual session (2026-09-12 #2468, t=1150 s): map, notice banner, captain panel, risk timeline, vessel panel rendered |
+| Synthetic regression (pytest) | s02, s03: unassisted ≥1 hull contact, AI 0 |
+| Real counterfactual AI vs unassisted (12 transits, final config) | critical-risk time 9,063 → 11,471 s; collisions (excl. service craft) 8 → 13; AI better on 3, worse on 8, equal on 1; routes completed 12 → 11. **AI not better on real data** (non-reactive traffic). Details: P2_REPORT.md §4 |
+| Before captain tuning (2 transits) | #15316 critical 236 → 602 s; #14673 contacts 0 → 2, route not completed |
+
+
 ## 2026-12-10 — P1 fix verification (npm ci)
 | Check | Result |
 |---|---|

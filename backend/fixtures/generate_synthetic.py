@@ -74,10 +74,62 @@ VESSELS = [
 ]
 
 
+def lane_route(start_lat: float, start_lon: float) -> list[list[float]]:
+    """Northbound TSS lane centreline (same offset as the map's lane) from the vessel's start, as [lat, lon]."""
+    lane = LineString(CENTER).offset_curve(-0.0018)
+    pts = [(la, lo) for lo, la in lane.coords if la > start_lat + 0.002]
+    return [[round(start_lat, 6), round(start_lon, 6)]] + [[round(la, 6), round(lo, 6)] for la, lo in pts]
+
+
+def scenario(sid: str, title: str, vessels: list[dict], duration: int = 900) -> dict:
+    out = {"scenario_id": sid, "title": title, "origin": "synthetic", "epoch_utc": EPOCH.isoformat(), "duration_s": duration,
+           "dt_s": 1.0, "seed": SEED, "description": BANNER, "vessels": []}
+    for v in vessels:
+        e = {"vessel_id": v["vessel_id"], "name": v["name"], "is_own_ship": v["is_own_ship"], "dims": v["dims"],
+             "initial": {"vessel_id": v["vessel_id"], "t": 0, "lat": v["lat"], "lon": v["lon"], "sog_kn": v["sog"],
+                         "cog_deg": round(v["cog"], 3), "heading_deg": round(v["cog"], 3), "name": v["name"]}}
+        if v["is_own_ship"]:
+            e["route"] = lane_route(v["lat"], v["lon"])
+        out["vessels"].append(e)
+    return out
+
+
+def at_along_leg(frac: float, lateral_deg: float = 0.0) -> tuple[float, float]:
+    """Point at fraction of the first channel leg, shifted east by lateral_deg (lon degrees)."""
+    (lo0, la0), (lo1, la1) = CENTER[0], CENTER[1]
+    return la0 + frac * (la1 - la0), lo0 + frac * (lo1 - lo0) + lateral_deg
+
+
+TANKER = dict(length_m=183.0, beam_m=32.2, draught_m=11.5)
+
+
+def build_p2_scenarios() -> list[dict]:
+    lat0, lon0 = at_along_leg(0.04, 0.0018)  # own start in the northbound lane
+    own = dict(vessel_id="999000011", name="SYN TANKER DELTA", is_own_ship=True, lat=lat0, lon=lon0, sog=8.0, cog=LEG_COG, dims=TANKER)
+    la, lo = at_along_leg(0.95, 0.0018)
+    wrong_way = dict(vessel_id="999000012", name="SYN TANKER ECHO (ters yön)", is_own_ship=False, lat=la, lon=lo, sog=9.0,
+                     cog=(LEG_COG + 180) % 360, dims=dict(length_m=150.0, beam_m=24.0, draught_m=9.0))
+    s2 = scenario("syn_p2_head_on_collision_course",
+                  "SYNTHETIC P2 - head-on collision course in own lane (CPA ~0)", [own, wrong_way])
+    own3 = dict(own, vessel_id="999000021", name="SYN TANKER FOXTROT")
+    la, lo = at_along_leg(0.98, 0.0018)
+    head = dict(vessel_id="999000022", name="SYN BULKER GOLF (baş başa)", is_own_ship=False, lat=la, lon=lo, sog=9.0,
+                cog=(LEG_COG + 180) % 360, dims=dict(length_m=190.0, beam_m=32.0, draught_m=11.0))
+    la, lo = at_along_leg(0.27, 0.0018)
+    slow = dict(vessel_id="999000023", name="SYN COASTER HOTEL (yavaş, önde)", is_own_ship=False, lat=la, lon=lo, sog=4.0,
+                cog=LEG_COG, dims=dict(length_m=80.0, beam_m=13.0, draught_m=5.0))
+    la, lo = at_along_leg(0.36, 0.0058)
+    ferry = dict(vessel_id="999000024", name="SYN FERRY INDIA (sancaktan kesişen)", is_own_ship=False, lat=la, lon=lo, sog=11.0,
+                 cog=(LEG_COG - 90) % 360, dims=dict(length_m=70.0, beam_m=14.0, draught_m=3.5))
+    s3 = scenario("syn_p2_multi_threat", "SYNTHETIC P2 - multi-threat: head-on + slow vessel ahead + crossing ferry",
+                  [own3, head, slow, ferry])
+    return [s2, s3]
+
+
 def build_scenario() -> dict:
     return {
         "scenario_id": "syn_p1_head_on_crossing",
-        "title": "SYNTHETIC P1 - head-on + crossing (constant velocity, no AI captain)",
+        "title": "SYNTHETIC P1 - head-on + crossing (constant-velocity targets)",
         "origin": "synthetic", "epoch_utc": EPOCH.isoformat(), "duration_s": 900, "dt_s": 1.0, "seed": SEED,
         "description": BANNER,
         "vessels": [{"vessel_id": v["vessel_id"], "name": v["name"], "is_own_ship": v["is_own_ship"], "dims": v["dims"],
@@ -118,7 +170,11 @@ def main():
     rng = random.Random(SEED)
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "synthetic_map.geojson").write_text(json.dumps(build_map()), encoding="utf-8")
-    (OUT / "synthetic_scenario_01.json").write_text(json.dumps(build_scenario(), indent=1), encoding="utf-8")
+    s1 = build_scenario()
+    s1["vessels"][0]["route"] = lane_route(VESSELS[0]["lat"], VESSELS[0]["lon"])
+    (OUT / "synthetic_scenario_01.json").write_text(json.dumps(s1, indent=1), encoding="utf-8")
+    for k, sc in enumerate(build_p2_scenarios(), start=2):
+        (OUT / f"synthetic_scenario_{k:02d}.json").write_text(json.dumps(sc, indent=1), encoding="utf-8")
     arr, nd = build_ais(rng)
     (OUT / "synthetic_ais_array.json").write_text(json.dumps(arr), encoding="utf-8")
     (OUT / "synthetic_ais_stream.ndjson").write_text("\n".join(nd) + "\n", encoding="utf-8")

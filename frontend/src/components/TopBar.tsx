@@ -1,11 +1,18 @@
-import type { DataOrigin, Health, VizFrame } from "../api/types";
+import type { DataOrigin, Health, SessionInfo, VizFrame } from "../api/types";
 import { utcAt } from "../geo";
 
 const ORIGIN_LABEL: Record<DataOrigin, string> = { official: "RESMİ VERİ", upload: "YÜKLENEN VERİ", synthetic: "SENTETİK VERİ" };
 
-export function TopBar({ health, healthErr, frame, origins }: {
-  health: Health | null; healthErr: string | null; frame: VizFrame | null; origins: Set<DataOrigin>;
+const MODE_LABEL: Record<string, [string, string]> = {
+  synthetic_sim: ["SENTETİK SİMÜLASYON", "Kontrollü sentetik senaryo"],
+  historical_replay: ["TARİHSEL REPLAY", "Kayıtlı AIS izleri oynatılıyor — canlı trafik değildir"],
+  counterfactual: ["KARŞI-OLGUSAL", "Kendi tanker simüle; diğer gemiler kayıttaki gibi hareket eder ve tepki vermez"],
+};
+
+export function TopBar({ health, healthErr, frame, origins, info }: {
+  health: Health | null; healthErr: string | null; frame: VizFrame | null; origins: Set<DataOrigin>; info?: SessionInfo | null;
 }) {
+  const mode = frame?.mode ? MODE_LABEL[frame.mode] : null;
   return (
     <header className="topbar">
       <div className="brand">
@@ -15,10 +22,12 @@ export function TopBar({ health, healthErr, frame, origins }: {
       </div>
       <div className="badges">
         {[...origins].map((o) => <span key={o} className={`badge origin-${o}`}>{ORIGIN_LABEL[o]}</span>)}
+        {mode && <span className={`badge mode-${frame?.mode}`} title={mode[1]}>{mode[0]}</span>}
+        {info && <span className="badge neutral" title={info.session_id}>{info.title}</span>}
         <span className="badge neutral">Sertifikalı seyir sistemi değildir</span>
       </div>
       <div className="status">
-        <div className="kv"><label>SİM UTC</label><b className="mono">{frame ? utcAt(frame.clock.epoch_utc, frame.t) : "—"}</b></div>
+        <div className="kv"><label>{frame?.origin === "official" ? "KAYIT UTC" : "SİM UTC"}</label><b className="mono">{frame ? utcAt(frame.clock.epoch_utc, frame.t) : "—"}</b></div>
         <div className="kv"><label>BACKEND</label>
           {health ? <b className="ok">● ÇEVRİMİÇİ <span className="dim mono">v{health.version}</span></b>
             : <b className="bad" title={healthErr ?? ""}>● BAĞLANTI YOK</b>}

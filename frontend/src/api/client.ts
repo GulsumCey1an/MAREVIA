@@ -1,5 +1,6 @@
 import type {
-  DatasetInfo, Health, MapLayers, ScenarioEntry, SchemaReport, SimClockState, ValidationReport, VizFrame,
+  AuditItem, Comparison, DatasetInfo, Health, Heatmap, Job, MapLayers, OfficialDataset, OfficialDay, ScenarioEntry, SchemaReport,
+  SessionInfo, SimClockState, TankerRow, TimelinePoint, ValidationReport, VizFrame, WhatIf,
 } from "./types";
 
 export class ApiError extends Error {
@@ -33,7 +34,29 @@ export const api = {
   tracks: (ds: string, file: string) => req<GeoJSON.FeatureCollection>(`/api/datasets/${enc(ds)}/tracks?file=${enc(file)}`),
   mapLayers: (ds: string) => req<MapLayers>(`/api/maps/${enc(ds)}/layers`),
   scenarios: () => req<ScenarioEntry[]>("/api/scenarios"),
-  load: (scenario_id: string) => post<{ frame: VizFrame; map_dataset_id: string | null }>("/api/sim/load", { scenario_id }),
+  load: (scenario_id: string, ai_enabled = true) => post<{ frame: VizFrame; map_dataset_id: string | null }>("/api/sim/load", { scenario_id, ai_enabled }),
+  // ---- P2: official AIS ----
+  official: () => req<OfficialDataset[]>("/api/official"),
+  ingest: (ds: string) => post<Job>(`/api/official/${enc(ds)}/ingest`),
+  quality: (ds: string) => req<Record<string, unknown>>(`/api/official/${enc(ds)}/quality`),
+  profile: (ds: string) => req<Record<string, unknown>>(`/api/official/${enc(ds)}/profile`),
+  days: (ds: string) => req<OfficialDay[]>(`/api/official/${enc(ds)}/days`),
+  tankers: (ds: string, date: string, includeAll = false) =>
+    req<{ date: string; tankers: TankerRow[]; gate_note: string }>(`/api/official/${enc(ds)}/days/${enc(date)}/tankers?include_all=${includeAll}`),
+  replay: (body: { dataset_id: string; date: string; track_id: number; mode: string; ai_enabled: boolean }) =>
+    post<{ session: SessionInfo; frame: VizFrame; map_dataset_id: null }>("/api/replay/load", body),
+  job: <T>(id: string) => req<Job<T>>(`/api/jobs/${enc(id)}`),
+  // ---- P2: session analysis ----
+  info: () => req<SessionInfo>("/api/sim/info"),
+  setAi: (enabled: boolean) => post<SessionInfo>("/api/sim/ai", { enabled }),
+  timeline: () => req<{ t: number; duration_s: number; timeline: TimelinePoint[] }>("/api/sim/timeline"),
+  audit: () => req<{ t: number; count: number; items: AuditItem[]; log_file: string }>("/api/sim/audit"),
+  route: () => req<GeoJSON.FeatureCollection>("/api/sim/route"),
+  heatmap: () => req<Heatmap>("/api/sim/heatmap"),
+  whatif: (offset_deg: number, speed_kn: number | null) => post<WhatIf>("/api/sim/whatif", { offset_deg, speed_kn }),
+  params: () => req<Record<string, unknown>>("/api/sim/params"),
+  compare: () => post<Job<Comparison>>("/api/sim/compare"),
+  reportUrl: (format: "json" | "md") => `/api/sim/report?format=${format}`,
   play: (speed_factor?: number) => post<SimClockState>("/api/sim/play", { speed_factor }),
   pause: () => post<SimClockState>("/api/sim/pause"),
   step: (n: number) => post<VizFrame>("/api/sim/step", { n }),
