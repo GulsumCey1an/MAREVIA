@@ -62,6 +62,10 @@ def classify(own_course: float, own_sog: float, bearing_to_tgt: float, tgt_cours
         return Encounter("overtaking", "give_way", ["COLREG-13", "COLREG-16", "COLREG-8"], rel_t, rel_o)
     if STERN_LO < rel_t < STERN_HI and tgt_sog > own_sog:
         return Encounter("overtaken", "stand_on", ["COLREG-13", "COLREG-17"], rel_t, rel_o)
+    if STERN_LO < rel_o < STERN_HI and abs(angle_diff(own_course, tgt_course)) < 67.5:
+        # own is in the target's stern sector on a similar course but not faster: following, range opening or
+        # constant -> no crossing situation (P3 audit fix: was misclassified as crossing_give_way)
+        return Encounter("none", "none", ["COLREG-9"], rel_t, rel_o)
     if 0 <= rel_t <= STERN_LO:
         return Encounter("crossing_give_way", "give_way", ["COLREG-15", "COLREG-16", "COLREG-8"], rel_t, rel_o)
     if rel_t >= STERN_HI:

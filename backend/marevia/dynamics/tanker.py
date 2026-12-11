@@ -88,7 +88,7 @@ def _wrap180(a):
     return (np.asarray(a) + 180.0) % 360.0 - 180.0
 
 
-def step_batch(x, y, psi, r, u, psi_cmd, u_cmd, p: TankerParams, dt: float, emergency=None):
+def step_batch(x, y, psi, r, u, psi_cmd, u_cmd, p: TankerParams, dt: float, emergency=None, current=None):
     """Vectorized explicit step for N ships/candidates. All arrays shape (N,). Returns new (x, y, psi, r, u)."""
     err = _wrap180(psi_cmd - psi)
     rmax = p.r_max_deg_s(np.maximum(u, 0.3))
@@ -104,14 +104,18 @@ def step_batch(x, y, psi, r, u, psi_cmd, u_cmd, p: TankerParams, dt: float, emer
     rad = np.radians(psi_mid)
     x_new = x + u_mid * np.sin(rad) * dt
     y_new = y + u_mid * np.cos(rad) * dt
+    if current is not None:  # uniform current (east, north) m/s: drift over ground; only from an explicit input
+        x_new = x_new + current[0] * dt
+        y_new = y_new + current[1] * dt
     psi_new = (psi + 0.5 * (r + r_new) * dt) % 360.0
     return x_new, y_new, psi_new, r_new, u_new
 
 
-def step(s: ShipState, psi_cmd: float, u_cmd: float, p: TankerParams, dt: float, emergency: bool = False) -> ShipState:
+def step(s: ShipState, psi_cmd: float, u_cmd: float, p: TankerParams, dt: float, emergency: bool = False,
+         current=None) -> ShipState:
     a = lambda v: np.array([v], dtype=float)  # noqa: E731
     x, y, psi, r, u = step_batch(a(s.x), a(s.y), a(s.psi), a(s.r), a(s.u), a(psi_cmd), a(u_cmd), p, dt,
-                                 np.array([emergency]))
+                                 np.array([emergency]), current)
     return ShipState(float(x[0]), float(y[0]), float(psi[0]), float(r[0]), float(u[0]))
 
 

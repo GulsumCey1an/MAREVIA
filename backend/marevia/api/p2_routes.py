@@ -33,6 +33,10 @@ class ReplayRequest(BaseModel):
     ai_enabled: bool = True
     t0_unix: float | None = None
     t1_unix: float | None = None
+    use_basemap: bool = True  # OSM coastline land-contact check (visual grade); depth stays UNKNOWN
+    current_set_deg: float | None = None  # optional operator input: direction the current flows TOWARDS
+    current_kn: float | None = None
+    reactive_targets: bool = False  # ASSUMPTION model for sensitivity analysis (counterfactual only)
 
 
 class AiRequest(BaseModel):
@@ -107,6 +111,7 @@ def register_p2(app: FastAPI, s: Settings, reg: Registry, state: dict, load_map,
         return None
 
     state["profile_any"] = profile_any
+    state["official_store"] = official
 
     # ---------------- official data ----------------
     @app.get("/api/official")
@@ -124,6 +129,11 @@ def register_p2(app: FastAPI, s: Settings, reg: Registry, state: dict, load_map,
     @app.post("/api/official/{dataset_id}/ingest")
     def ingest(dataset_id: str):
         st, an = official(dataset_id)
+        comp = state.get("compat_of")
+        if comp is not None:  # P3: never ingest a release whose schema differs from the documented one
+            rep = comp(st.raw_dir)["compatibility"]
+            if rep["status"] == "needs_adapter":
+                raise HTTPException(409, {"message": "Şema uyumsuz: yeni bir adaptör gerekir (tahmin edilmez).", "compatibility": rep})
 
         def work(progress):
             r = st.ingest(lambda i, n, f: progress(f"{i}/{n} {f}"))
@@ -211,9 +221,14 @@ def register_p2(app: FastAPI, s: Settings, reg: Registry, state: dict, load_map,
         prof = an.tanker_profile()
         nmap = None  # official map not yet provided; synthetic maps are never combined with official AIS
 
+        cur = None
+        if body.current_kn:
+            cur = {"set_deg": body.current_set_deg or 0.0, "speed_kn": body.current_kn, "source": "operator_input"}
+
         def factory(mode=body.mode, ai=body.ai_enabled):
             return build_replay_spec(st, body.dataset_id, body.date, body.track_id, mode, transit, body.t0_unix, body.t1_unix,
-                                     prof, nmap, ai)
+                                     prof, nmap, ai, use_basemap=body.use_basemap, current=cur,
+                                     reactive_targets=body.reactive_targets)
         try:
             spec = factory()
         except KeyError as e:
@@ -272,8 +287,21 @@ def register_p2(app: FastAPI, s: Settings, reg: Registry, state: dict, load_map,
             return {"type": "FeatureCollection", "features": []}
         lat, lon = ss.spec.proj.to_latlon(r.xy[:, 0], r.xy[:, 1])
         label = "Kayıtlı iz (geçiş planı olarak)" if ss.spec.origin == "official" else "Planlanan rota"
-        return {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"kind": "route", "label": label},
-                "geometry": {"type": "LineString", "coordinates": np.column_stack([np.round(lon, 6), np.round(lat, 6)]).tolist()}}]}
+        feats = [{"type": "Feature", "properties": {"kind": "route", "label": label},
+                  "geometry": {"type": "LineString", "coordinates": np.column_stack([np.round(lon, 6), np.round(lat, 6)]).tolist()}}]
+        # safety corridor: +/- unknown_water_m around the plan (official data: the actually sailed track). Outside it the
+        # water is UNKNOWN without a chart (captain penalises leaving it); inside it is NOT certified safe either.
+        from shapely.geometry import LineString
+        half = ss.spec.captain_cfg.unknown_water_m if ss.spec.origin == "official" else ss.spec.captain_cfg.corridor_half_m
+        poly = LineString(r.xy).buffer(half, cap_style="flat", quad_segs=4).simplify(5.0)
+        if not poly.is_empty and poly.geom_type == "Polygon":
+            ex = np.asarray(poly.exterior.coords)
+            pl, plo = ss.spec.proj.to_latlon(ex[:, 0], ex[:, 1])
+            feats.append({"type": "Feature", "properties": {"kind": "corridor", "half_width_m": half,
+                          "label": f"Emniyet koridoru ±{half:.0f} m (kayıtlı geçiş; dışı BİLİNMİYOR)" if ss.spec.origin == "official"
+                          else f"Rota koridoru ±{half:.0f} m"},
+                          "geometry": {"type": "Polygon", "coordinates": [np.column_stack([np.round(plo, 6), np.round(pl, 6)]).tolist()]}})
+        return {"type": "FeatureCollection", "features": feats}
 
     @app.get("/api/sim/heatmap")
     def sim_heatmap():
@@ -348,4 +376,6 @@ def _session_info(ss: Session) -> dict:
     return {"session_id": sp.session_id, "title": sp.title, "mode": sp.mode, "origin": sp.origin, "ai_enabled": sp.ai_enabled,
             "notice": sp.notice, "duration_s": sp.duration_s, "epoch_utc": sp.epoch_utc.isoformat(), "meta": sp.meta,
             "own": {"id": sp.own.vessel_id, "name": sp.own.name, "params": sp.own.params.describe()},
-            "map": "synthetic" if (sp.nmap is not None and sp.nmap.synthetic) else ("official" if sp.nmap is not None else "none")}
+            "map": "synthetic" if (sp.nmap is not None and sp.nmap.synthetic) else ("official" if sp.nmap is not None else
+                                                                                   ("osm_land_only" if sp.basemap is not None else "none")),
+            "environment": ss.environment()}

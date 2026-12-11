@@ -251,6 +251,8 @@ def create_app(s: Settings | None = None) -> FastAPI:
         return session().frame()
 
     register_p2(app, s, reg, state, load_map, ds_or_404)
+    from .p3_routes import register_p3
+    register_p3(app, s, reg, state)
 
     dist = REPO_ROOT / "frontend" / "dist"
     if dist.exists():

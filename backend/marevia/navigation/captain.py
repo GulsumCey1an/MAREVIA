@@ -77,6 +77,12 @@ class OwnKin:
     quality: str = "simulated"
     course_known: bool = True
     speed_known: bool = True
+    cog: float | None = None  # course over ground (deg); None => heading. Velocity for CPA uses COG (P3 audit fix:
+    #                           tanker COG-heading difference measured median 4.2 deg, p90 13.4 deg in the Bosphorus)
+
+    @property
+    def course(self) -> float:
+        return self.psi if self.cog is None or np.isnan(self.cog) else self.cog
 
 
 @dataclass
@@ -107,6 +113,8 @@ class MapView:
     shallow: object | None = None  # union of charted areas with depth < draft + UKC
     separation: object | None = None
     coverage: object | None = None
+    depth_known: bool = True  # False for the OSM visual basemap: land is known, water depth is NOT
+    source: str = "official_map"
 
     def hazards(self, X: np.ndarray, Y: np.ndarray):
         import shapely
@@ -139,15 +147,49 @@ class Captain:
         self.last: CaptainDecision | None = None
         self.last_t = -1e9
         self.clear_since: float | None = None
+        self.current_en: tuple[float, float] | None = None  # explicit operator/official input only (m/s)
 
     def reset(self):
         self.active, self.last, self.last_t, self.clear_since = _Active(), None, -1e9, None
 
     # ---------------- assessments ----------------
-    def assess(self, own: OwnKin, tg: Targets, t: float) -> list[TargetAssessment]:
+    def predict_own_along_route(self, own: OwnKin, route: Route | None, taus: np.ndarray):
+        """Own predicted positions/headings when following the passage plan at current speed, keeping the current
+        cross-track offset. None without a route (then linear CPA is the only prediction)."""
+        if route is None:
+            return None
+        s0, xte0, _ = route.project(np.array([own.x]), np.array([own.y]))
+        s = s0[0] + own.u * taus
+        px, py = route.point_at(s)
+        crs = route.course_at(np.minimum(s, route.length - 1e-6))
+        cr = np.radians(crs)
+        e = float(xte0[0])
+        return px + e * np.cos(cr), py - e * np.sin(cr), crs
+
+    def assess(self, own: OwnKin, tg: Targets, t: float, route: Route | None = None) -> list[TargetAssessment]:
+        """Per-target risk. CPA/TCPA = standard linear relative-motion values (own COG/SOG). With a passage plan the
+        risk score uses the ROUTE-AWARE predicted closest approach instead (own ship follows the plan around the
+        bends, targets constant-turn-rate): straight-line CPA in the curved Bosphorus pointed at moored craft on the
+        shore and produced false high risk (P3 audit: 113/128 high/critical assessments on stationary targets)."""
         L = self.p.length_m.value
         out = []
         sog_own = own.u / KN
+        M = len(tg.ids)
+        pr = None
+        if M:
+            taus = np.arange(0.0, self.dom.t_horizon_s + 1e-6, 10.0)
+            po = self.predict_own_along_route(own, route, taus)
+            if po is not None:
+                Xt, Yt = predict_ctrv(tg.x, tg.y, tg.cog, tg.sog, tg.rot, taus, max_rot_deg_min=self.p.rot_max_deg_min.value)
+                D = np.hypot(Xt - po[0][None], Yt - po[1][None])
+                k = D.argmin(axis=1)
+                ar = np.arange(M)
+                hd = np.radians(po[2][k])
+                dxk, dyk = Xt[ar, k] - po[0][k], Yt[ar, k] - po[1][k]
+                rel_k = np.degrees(np.arctan2(dxk * np.cos(hd) - dyk * np.sin(hd), dxk * np.sin(hd) + dyk * np.cos(hd))) % 360
+                Lt_all = np.nan_to_num(tg.length, nan=0.0)
+                idx_k = self.dom.index(dxk * np.sin(hd) + dyk * np.cos(hd), dxk * np.cos(hd) - dyk * np.sin(hd), L, Lt_all)
+                pr = (D[ar, k], taus[k], rel_k, idx_k)
         for i, tid in enumerate(tg.ids):
             dx, dy = tg.x[i] - own.x, tg.y[i] - own.y
             rng = float(np.hypot(dx, dy))
@@ -156,7 +198,7 @@ class Captain:
             cog, sog = tg.cog[i], tg.sog[i]
             unknown_motion = np.isnan(cog) or np.isnan(sog)
             vt = (0.0, 0.0) if unknown_motion else (sog * KN * np.sin(np.radians(cog)), sog * KN * np.cos(np.radians(cog)))
-            vo = (own.u * np.sin(np.radians(own.psi)), own.u * np.cos(np.radians(own.psi)))
+            vo = (own.u * np.sin(np.radians(own.course)), own.u * np.cos(np.radians(own.course)))
             cpa, tcpa, _ = cpa_tcpa_xy((own.x, own.y), vo, (tg.x[i], tg.y[i]), vt)
             enc = classify(own.psi, sog_own, brg, None if unknown_motion else float(cog), None if unknown_motion else float(sog))
             Lt = 0.0 if np.isnan(tg.length[i]) else float(tg.length[i])
@@ -167,9 +209,16 @@ class Captain:
             cx, cy = dx + (vt[0] - vo[0]) * max(tcpa, 0), dy + (vt[1] - vo[1]) * max(tcpa, 0)
             rel_cpa = norm_deg(np.degrees(np.arctan2(cx, cy)) - own.psi) if np.hypot(cx, cy) > 1 else rel
             d_safe = float(self.dom.radius_along(rel_cpa, L, Lt))
-            sc = risk_score(cpa, tcpa, rng, d_safe, self.dom)
+            p_min = p_t = p_idx = None
+            if pr is not None:
+                p_min, p_t, p_idx = float(pr[0][i]), float(pr[1][i]), float(pr[3][i])
+                d_safe_p = float(self.dom.radius_along(pr[2][i], L, Lt))
+                # closest approach now (t=0) => range opening along the plan => diverging
+                sc = risk_score(p_min, p_t if p_t > 0 else -1.0, rng, d_safe_p, self.dom)
+            else:
+                sc = risk_score(cpa, tcpa, rng, d_safe, self.dom)
             q = tg.quality[i]
-            uncertain = unknown_motion or q == "stale"
+            uncertain = bool(unknown_motion or q == "stale")
             note = None
             if unknown_motion:
                 note = "Hedefin rota/hız verisi yok: durağan varsayıldı (belirsiz)"
@@ -177,6 +226,8 @@ class Captain:
                 note = f"Son AIS verisi {tg.age[i]:.0f} sn önce: konum güncel olmayabilir"
             out.append(TargetAssessment(
                 target_id=tid, range_m=rng, bearing_deg=brg, relative_bearing_deg=rel, cpa_m=float(cpa), tcpa_s=float(tcpa),
+                predicted_min_dist_m=None if p_min is None else round(p_min, 1), predicted_t_min_s=p_t,
+                domain_index=None if p_idx is None else round(p_idx, 3),
                 encounter=enc.encounter, own_role=enc.own_role, rules=enc.rules, risk_score=round(sc, 4),
                 risk_level=level_of(sc, uncertain), data_quality=q, uncertain=uncertain, note=note))
         return out
@@ -221,7 +272,7 @@ class Captain:
             else:
                 crs, xte = np.full(N, base_course), np.zeros(N)
             cmd = np.where(tau <= c.hold_s, crs + off, crs)  # same law as command(): pursuit + offset
-            x, y, psi, r, u = step_batch(x, y, psi, r, u, cmd % 360, ucmd, self.p, c.pred_dt_s, emer)
+            x, y, psi, r, u = step_batch(x, y, psi, r, u, cmd % 360, ucmd, self.p, c.pred_dt_s, emer, self.current_en)
             X[:, k], Y[:, k], PSI[:, k], XTE[:, k] = x, y, psi, (xte if route is not None else 0.0)
         if route is not None:  # final xte at end positions
             XTE[:, -1] = route.project(x, y)[1]
@@ -245,7 +296,8 @@ class Captain:
                                 why_it_matters="Çatışma geometrisi (CPA/TCPA) ve manevra tahmini hesaplanamaz.",
                                 rules=["COLREG-5", "COLREG-7"], selected_reason="Veri yetersiz: mevcut rota ve hız korunur, operatör uyarılır.",
                                 confidence=0.1, confidence_factors={"own_data": 0.1}, warnings=["YETERSİZ VERİ: karar desteği devre dışı"],
-                                uncertainties=["Kendi gemi SOG/COG yok"], advisory_only=advisory)
+                                uncertainties=["Kendi gemi SOG/COG yok"], advisory_only=advisory,
+                                safety_status="unknown", safety_note="Kendi gemi verisi eksik: güvenlik değerlendirilemez")
             self.last = d
             return d
 
@@ -253,7 +305,7 @@ class Captain:
         rng = np.hypot(tg.x - own.x, tg.y - own.y)
         keep = (rng <= c.consider_range_m) & (tg.age <= c.stale_ignore_s)
         tg = tg.subset(keep)
-        assessments = self.assess(own, tg, t)
+        assessments = self.assess(own, tg, t, route)
 
         cands = self._candidates(u_ref_kn)
         X, Y, PSI, XTE = self._rollout(own, cands, route, base_course)
@@ -320,7 +372,7 @@ class Captain:
         # route deviation
         maxdev = np.abs(XTE).max(axis=1)
         terms["deviation"] = c.w_dev * (maxdev / c.corridor_half_m) ** 2 + c.w_dev * 5 * np.maximum(0, maxdev / c.corridor_half_m - 1)
-        if mapview is None and route is not None:
+        if (mapview is None or not mapview.depth_known) and route is not None:
             terms["unknown_water"] = c.w_unknown_water * (np.abs(XTE) > c.unknown_water_m).mean(axis=1)
         # map hazards (known coverage only); unknown -> uncertainty, never "safe"
         map_known_frac = 0.0
@@ -328,7 +380,7 @@ class Captain:
             known, hazard, sep = mapview.hazards(X, Y)
             terms["map"] = c.w_map * hazard.any(axis=1)
             terms["tss"] = c.w_tss * sep.mean(axis=1)
-            map_known_frac = float(known.mean())
+            map_known_frac = float(known.mean()) if mapview.depth_known else 0.0
         terms["speed"] = c.w_speed * np.array([(u_ref_kn - cd[2]) / max(u_ref_kn, 1e-6) for cd in cands])
         terms["manoeuvre"] = c.w_manoeuvre * np.abs([cd[0] for cd in cands]) / 30.0
         act_i = next((i for i, cd in enumerate(cands) if cd[0] == self.active.offset and cd[1] == self.active.dspeed
@@ -369,6 +421,30 @@ class Captain:
             if imminent:
                 warnings.append("ACİL DURUM UYARISI: en iyi manevra ile bile yakın temas/ciddi domen ihlali öngörülüyor — operatör müdahalesi gerekli")
         sel = cands[best]
+        # ---- P3: is any evaluated option demonstrably safe? (no contact, no map hazard, no domain intrusion,
+        # inside the known corridor). Reported explicitly; never hidden behind the chosen option.
+        safety_status, safety_note, best_clear = "no_risk", None, None
+        if M and relevant.any():
+            cf = self.dom.critical_fraction
+            ok = (terms["contact"] == 0) & (terms["map"] == 0)
+            clear = np.where(ok, smin.min(axis=1), 0.0)
+            best_clear = float(clear.max())
+            sel_clear = float(clear[best])
+            in_corr = terms["unknown_water"][best] == 0
+            if best_clear < cf:
+                safety_status = "no_safe_option"
+                safety_note = (f"Değerlendirilen {N} seçeneğin hiçbiri emniyetli değil: en iyi ulaşılabilir domen indeksi "
+                               f"{best_clear:.2f} < kritik sınır {cf:.2f} (temas/kara riski olmayan seçenekler arasında). "
+                               "Seçilen manevra yalnızca riski en aza indirir; operatör/kılavuz kaptan kararı gerekir.")
+                warnings.append("GÜVENLİ SEÇENEK YOK: " + safety_note)
+            elif sel_clear >= 1.0 and in_corr:
+                safety_status = "clear"
+                safety_note = "Seçilen planda öngörü ufku boyunca domen ihlali, temas veya kara teması öngörülmüyor."
+            else:
+                safety_status = "marginal"
+                safety_note = (f"Seçilen planda öngörülen min domen indeksi {sel_clear:.2f} (1'in altı = domen ihlali)"
+                               + ("" if in_corr else "; plan kayıtlı geçiş koridoru dışına çıkıyor (derinlik BİLİNMİYOR)")
+                               + ". Güvenli geçiş kanıtlanamıyor; yakın izleme gerekir.")
         if M and sel[0] < 0 and terms["rule"][best] > 0:
             warnings.append("COLREG 14/15'ten sapma: sancak tarafındaki manevralar daha büyük tehlike (kara/sığlık/temas) öngörüyor; "
                             "iskele manevrası yalnızca Kural 2(b) kapsamında, operatör onayı gerekir")
@@ -429,7 +505,15 @@ class Captain:
         conf = float(np.prod(list(factors.values())))
         if mapview is None or map_known_frac < 1.0:
             unc.append("Resmi harita/batimetri yok veya kapsam dışı: karaya oturma ve sabit engel riski BİLİNMİYOR")
-        unc.append("Akıntı/rüzgâr verisi yok: sürüklenme modellenmedi")
+        if self.current_en is None:
+            unc.append("Akıntı/rüzgâr verisi yok: sürüklenme modellenmedi")
+        else:
+            unc.append(f"Akıntı girdisi kullanıldı ({np.hypot(*self.current_en) / KN:.1f} kn, tek düzeyli varsayım; ölçüm değil ise operatör girdisidir)")
+        if rel_idx:
+            from ..risk.scoring import position_uncertainty_m
+            j0 = rel_idx[0]
+            r5 = float(position_uncertainty_m(tg.sog[j0], 300.0, tg.age[j0]))
+            unc.append(f"Tahmin belirsizliği (varsayılan model): en kritik hedefin 5 dk sonraki konumu ±{r5:.0f} m")
         if any(assessments[j].uncertain for j in rel_idx):
             unc.append("Bazı hedeflerin verisi eksik/eski: tahmin belirsiz")
         if any(a.encounter == "overtaking" for a in assessments) and self.narrow_channel:
@@ -445,7 +529,9 @@ class Captain:
             target_heading_deg=float(norm_deg(route_course + sel[0])),
             target_sog_kn=float(sel[2]), situation=situation, why_it_matters=why, rules=rules,
             selected_reason=selected_reason, rejected=rejected, confidence=round(conf, 3), confidence_factors=factors,
-            uncertainties=unc, warnings=warnings, advisory_only=advisory, prediction=timeline, cost=round(float(cost[best]), 3))
+            uncertainties=unc, warnings=warnings, advisory_only=advisory, prediction=timeline, cost=round(float(cost[best]), 3),
+            safety_status=safety_status, safety_note=safety_note,
+            best_clearance_index=None if best_clear is None else round(best_clear, 3), n_options=N)
         self.last = d
         self._assessments = assessments
         self._plan = (X[best], Y[best])

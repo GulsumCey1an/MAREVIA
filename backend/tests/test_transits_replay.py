@@ -61,10 +61,23 @@ def test_interpolation_circular_cog_and_staleness():
     assert min(abs(s.cog_deg - 0.0), abs(s.cog_deg - 360.0)) < 1e-6  # 350 -> 10 passes through north
     assert h.state_of("T1", 60).quality == "measured"
     assert h.state_of("T1", 100).quality == "measured" and h.state_of("T1", 100).lat == 41.001  # in gap: hold, no extrapolation
-    assert h.state_of("T1", 200).quality == "stale"
-    assert h.state_of("T1", 700) is None  # dropped after 600 s without data
+    # P3: a MOVING vessel (10-12 kn) is held at most 120 s (its true position drifts away), then removed
+    assert h.state_of("T1", 170).quality == "stale"
+    assert h.state_of("T1", 200) is None and h.state_of("T1", 700) is None
     assert h.state_of("T1", -5) is None
-    assert h.state_of("T1", 1200).quality == "stale"
+    assert h.state_of("T1", 1100).quality == "stale" and h.state_of("T1", 1150) is None  # after last sample, moving
+    # moored/slow vessel (< 1 kn) is held up to 600 s
+    m = _ht([(2, 0, 41.0, 29.0, 0.1, 0.0, 0.0, 0.0), (2, 2000, 41.0, 29.0, 0.1, 0.0, 0.0, 0.0)])
+    assert m.state_of("T2", 500).quality == "stale" and m.state_of("T2", 700) is None
+
+
+def test_gap_interpolation_up_to_600s_is_stale_estimate():
+    rows = [(1, 0, 41.0, 29.0, 10.0, 0.0, 0.0, 0.0), (1, 400, 41.02, 29.0, 10.0, 0.0, 0.0, 0.0)]  # 400 s gap
+    h = _ht(rows)
+    s = h.state_of("T1", 200)
+    assert s.quality == "stale" and abs(s.lat - 41.01) < 1e-9  # straight-line estimate between real samples
+    a = h.arrays_at(200)
+    assert a.quality == ["stale"] and abs(a.lat[0] - 41.01) < 1e-9
 
 
 def test_arrays_at_matches_state_of():
@@ -117,9 +130,17 @@ def test_replay_refuses_synthetic_map(store, fixtures_dir):
 
 def test_counterfactual_without_map_is_unknown_not_safe(store, tmp_path):
     t = next(x for x in OfficialAnalytics(store).transits(DATE) if x["track_id"] == 101)
-    s = Session(build_replay_spec(store, "ds", DATE, 101, "counterfactual", t, ai_enabled=True), tmp_path / "l")
+    s = Session(build_replay_spec(store, "ds", DATE, 101, "counterfactual", t, ai_enabled=True, use_basemap=False), tmp_path / "l")
     s.step(60)
     f = s.frame()
     own_cov = [r for r in f.risks if r.vessel_id == s.spec.own.vessel_id and r.kind.value == "coverage"]
     assert own_cov and own_cov[0].level.value == "unknown"
     assert f.captain is not None and any("harita" in u.lower() or "map" in u.lower() for u in f.captain.uncertainties)
+    # with the OSM visual basemap: land is known, depth is NOT -> grounding stays UNKNOWN on water (never "safe")
+    s2 = Session(build_replay_spec(store, "ds", DATE, 101, "counterfactual", t, ai_enabled=True), tmp_path / "l")
+    s2.step(60)
+    f2 = s2.frame()
+    own = [r for r in f2.risks if r.vessel_id == s2.spec.own.vessel_id and r.kind.value in ("coverage", "grounding")]
+    assert own and all(r.level.value in ("unknown", "critical") for r in own)
+    assert f2.environment["depth"] == "unknown" and f2.environment["current"]["status"] == "unknown"
+    assert any("harita" in u.lower() for u in f2.captain.uncertainties)

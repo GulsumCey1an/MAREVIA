@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-CONFIG_VERSION = "p2.0"
+CONFIG_VERSION = "p3.0"
 
 
 @dataclass(frozen=True)

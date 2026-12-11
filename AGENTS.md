@@ -21,13 +21,19 @@ Competition: EGETHON 2026. Final vessel + scenarios Saturday 09:00, submission 1
 - Every model parameter carries a source label: `measured_ais` | `ais_static` | `assumed`.
 - AI vs baseline comparisons must use identical initial conditions and the same metric code; report results as they are.
 
+- OSM basemap = display + land contact only. Depth/shoal stays UNKNOWN until an official chart arrives; never present OSM as a nautical chart.
+- Reactive targets are an ASSUMPTION (sensitivity only, off by default); always label them so.
+- Never assume the v1.1/final schema: `data/discovery.py` must report compatibility; ingest refuses `needs_adapter`.
+
 ## Conventions
 - Units: knots, degrees true, metres, UTC; sim time = seconds since scenario epoch.
 - Interfaces: `backend/marevia/core/models.py` <-> `frontend/src/api/types.ts` (keep in sync).
 - P2 modules: `dynamics/tanker.py` (ship model), `navigation/{colreg,route,captain}.py` (explainable captain),
   `risk/scoring.py` (domain + risk), `simulation/{engine,traffic,replay,metrics,analysis}.py`, `geo/environment.py`
   (bathymetry/current/weather adapters, unknown by default), `analytics/{transits,official_reports}.py`, `api/p2_routes.py`.
+- P3 modules: `geo/basemap.py` (+ `geo/assets/`), `analytics/anomalies.py`, `data/discovery.py`, `api/p3_routes.py`,
+  `frontend/src/ui.ts` (shared Turkish labels/colours). Tools: `backend/tools/{audit_real,eval_counterfactual,e2e_ui,fetch_basemap}.py`.
 - Captain tuning: change `CaptainConfig` defaults only with a re-run of the synthetic regression (tests) and the real
   counterfactual evaluation; record the numbers in P2_REPORT.md / TEST_RESULTS.md.
-- Verify: `scripts\test.ps1` (pytest + tsc + vite build). Update TEST_RESULTS.md with real output only.
+- Verify: `scripts\test.ps1` (pytest + tsc + vite build); UI changes also `backend/tools/e2e_ui.py` (needs running server + requirements-dev). Update TEST_RESULTS.md with real output only.
 - Keep PROJECT_STATUS.md current (done / open issues / next steps) at the end of each session.

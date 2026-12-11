@@ -1,18 +1,25 @@
 import type { DataOrigin, Health, SessionInfo, VizFrame } from "../api/types";
 import { utcAt } from "../geo";
+import type { UiMode } from "../ui";
 
-const ORIGIN_LABEL: Record<DataOrigin, string> = { official: "RESMİ VERİ", upload: "YÜKLENEN VERİ", synthetic: "SENTETİK VERİ" };
+const ORIGIN_LABEL: Record<DataOrigin, [string, string]> = {
+  official: ["RESMİ VERİ", "EGETHON resmî AIS kaydı (tarihsel)"], upload: ["YÜKLENEN VERİ", "Kullanıcının yüklediği veri"],
+  synthetic: ["SENTETİK VERİ", "Elle hazırlanmış test verisi; gerçek değildir"],
+};
 
-const MODE_LABEL: Record<string, [string, string]> = {
-  synthetic_sim: ["SENTETİK SİMÜLASYON", "Kontrollü sentetik senaryo"],
-  historical_replay: ["TARİHSEL REPLAY", "Kayıtlı AIS izleri oynatılıyor — canlı trafik değildir"],
+export const MODE_LABEL: Record<string, [string, string]> = {
+  synthetic_sim: ["SENTETİK SİMÜLASYON", "Kontrollü sentetik senaryo: gemiler ve harita gerçek değildir"],
+  historical_replay: ["TARİHSEL REPLAY", "Kayıtlı AIS izleri olduğu gibi oynatılıyor — canlı trafik değildir; AI yalnızca danışman"],
   counterfactual: ["KARŞI-OLGUSAL", "Kendi tanker simüle; diğer gemiler kayıttaki gibi hareket eder ve tepki vermez"],
 };
 
-export function TopBar({ health, healthErr, frame, origins, info }: {
+export function TopBar({ health, healthErr, frame, origins, info, ui, setUi, onHelp }: {
   health: Health | null; healthErr: string | null; frame: VizFrame | null; origins: Set<DataOrigin>; info?: SessionInfo | null;
+  ui: UiMode; setUi: (u: UiMode) => void; onHelp: () => void;
 }) {
-  const mode = frame?.mode ? MODE_LABEL[frame.mode] : null;
+  const mode = info?.mode ?? frame?.mode;
+  const ml = mode ? MODE_LABEL[mode] : null;
+  const date = info?.meta?.date ? String(info.meta.date) : null;
   return (
     <header className="topbar">
       <div className="brand">
@@ -21,12 +28,19 @@ export function TopBar({ health, healthErr, frame, origins, info }: {
         <span className="sub">İstanbul Boğazı · Tanker Kaptan Karar Destek</span>
       </div>
       <div className="badges">
-        {[...origins].map((o) => <span key={o} className={`badge origin-${o}`}>{ORIGIN_LABEL[o]}</span>)}
-        {mode && <span className={`badge mode-${frame?.mode}`} title={mode[1]}>{mode[0]}</span>}
-        {info && <span className="badge neutral" title={info.session_id}>{info.title}</span>}
-        <span className="badge neutral">Sertifikalı seyir sistemi değildir</span>
+        {ml ? <span className={`badge big mode-${mode}`} title={ml[1]}>{ml[0]}</span> : <span className="badge neutral">OTURUM YOK</span>}
+        {[...origins].map((o) => <span key={o} className={`badge origin-${o}`} title={ORIGIN_LABEL[o][1]}>{ORIGIN_LABEL[o][0]}</span>)}
+        {info && <span className="badge neutral" title={`Oturum: ${info.session_id}`}>{info.title}{date && !info.title.includes(date) ? ` · ${date}` : ""}</span>}
+        {info && info.mode !== "historical_replay" && <span className={`badge ${info.ai_enabled ? "ai-on" : "neutral"}`}
+          title={info.ai_enabled ? "AI kaptan kendi tankeri yönetiyor" : "Yardımsız temel çizgi: tanker rotayı manevrasız izler"}>AI {info.ai_enabled ? "KONTROLDE" : "KAPALI"}</span>}
+        <span className="badge neutral" title="Yarışma simülasyonu / karar destek prototipi">Sertifikalı seyir sistemi değildir</span>
       </div>
       <div className="status">
+        <div className="seg" title="Jüri modu: sade ekran + tek tıkla demo. Gelişmiş mod: tüm paneller ve veri araçları.">
+          <button className={ui === "jury" ? "on" : ""} onClick={() => setUi("jury")}>Jüri</button>
+          <button className={ui === "advanced" ? "on" : ""} onClick={() => setUi("advanced")}>Gelişmiş</button>
+        </div>
+        <button onClick={onHelp} title="Tüm düğme, kısaltma, metrik ve durumların Türkçe açıklaması">? Yardım</button>
         <div className="kv"><label>{frame?.origin === "official" ? "KAYIT UTC" : "SİM UTC"}</label><b className="mono">{frame ? utcAt(frame.clock.epoch_utc, frame.t) : "—"}</b></div>
         <div className="kv"><label>BACKEND</label>
           {health ? <b className="ok">● ÇEVRİMİÇİ <span className="dim mono">v{health.version}</span></b>

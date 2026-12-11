@@ -91,9 +91,24 @@ class SessionSpec:
     notice: str | None = None
     view_range_m: float = 14_816.0  # 8 nm sent to the UI
     meta: dict = field(default_factory=dict)
+    basemap: object | None = None  # geo.basemap.Basemap (OSM visual coastline): land-contact check only, depth UNKNOWN
+    current_en: tuple[float, float] | None = None  # uniform current (east, north) m/s — explicit input only
+    current_source: str | None = None  # e.g. "operator_input"; None = no current data (UNKNOWN, not modelled)
+    # reactive historical targets (ASSUMPTION for sensitivity analysis; off = targets exactly as recorded)
+    reactive_targets: bool = False
 
 
-def build_mapview(nmap: NauticalMap | None, proj: LocalProjection, draft_m: float, ukc_m: float) -> MapView | None:
+def build_mapview(nmap: NauticalMap | None, proj: LocalProjection, draft_m: float, ukc_m: float, basemap=None) -> MapView | None:
+    if (nmap is None or nmap.coverage is None) and basemap is not None:
+        # OSM visual basemap: land (+ charted-in-OSM buoys/beacons as small fixed obstacles) is a hazard; water depth
+        # stays UNKNOWN (depth_known=False keeps the unknown-water corridor penalty active)
+        import shapely
+        from shapely.ops import unary_union
+        from ..geo.basemap import SOURCE_LABEL, fixed_obstacles
+        hz = unary_union([basemap.land] + fixed_obstacles(basemap))
+        shapely.prepare(hz)
+        return MapView(to_latlon=proj.to_latlon, land=hz, shallow=None, separation=None, coverage=basemap.coverage,
+                       depth_known=False, source=SOURCE_LABEL)
     if nmap is None or nmap.coverage is None:
         return None
     import shapely
@@ -123,7 +138,8 @@ class Session:
         self._sim_anchor = 0.0
         own = spec.own
         self.captain = Captain(own.params, spec.captain_cfg, spec.domain, spec.narrow_channel)
-        self.mapview = build_mapview(spec.nmap, spec.proj, own.params.draft_m.value, spec.captain_cfg.ukc_m)
+        self.mapview = build_mapview(spec.nmap, spec.proj, own.params.draft_m.value, spec.captain_cfg.ukc_m, spec.basemap)
+        self.captain.current_en = spec.current_en
         self.reset()
 
     # P1 API compatibility
@@ -149,6 +165,8 @@ class Session:
             svc = {vid for vid, tr in sp.traffic.tracks.items() if tr.static.get("ship_type") in SERVICE_TYPES} \
                 if isinstance(sp.traffic, HistoricalTraffic) else set()
             self.metrics = Metrics(sp.domain, sp.own.params.length_m.value, sp.own.params.beam_m.value, svc)
+            if isinstance(sp.traffic, HistoricalTraffic):
+                sp.traffic.delay, sp.traffic.rate = {}, {}
             self._last_dec_key = None
             self._last_levels: dict[str, str] = {}
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -204,7 +222,7 @@ class Session:
         x, y = sp.proj.to_xy(v.lat, v.lon)
         crs = v.heading_deg if v.heading_deg is not None else v.cog_deg
         return OwnKin(float(x), float(y), crs or 0.0, (v.rot_deg_min or 0.0) / 60, (v.sog_kn or 0.0) * KN, v.quality,
-                      course_known=crs is not None, speed_known=v.sog_kn is not None)
+                      course_known=crs is not None, speed_known=v.sog_kn is not None, cog=v.cog_deg)
 
     def _targets_arr(self, tgts: list[VesselState]) -> Targets:
         p = self.spec.proj
@@ -260,7 +278,9 @@ class Session:
                         psi_c, u_c, emer = self.captain.command(sp.own.route, kin.x, kin.y, base, uref)
                     else:
                         psi_c, u_c, emer = self._route_follow(kin.x, kin.y, base), uref, False
-                    self.own_state = step(self.own_state, psi_c, u_c * KN, sp.own.params, dt, emer)
+                    self.own_state = step(self.own_state, psi_c, u_c * KN, sp.own.params, dt, emer, sp.current_en)
+                if sp.reactive_targets and isinstance(sp.traffic, HistoricalTraffic):
+                    self._react(kin, dt)
                 self.t = round(self.t + dt, 9)
                 self._record(dt)
                 if sp.own.simulated and sp.own.route is not None:
@@ -269,6 +289,38 @@ class Session:
                         self.metrics.route_completed_t = self.t
                         self._finish("route completed")
                         break
+
+    REACT_RANGE_M = 1852.0
+    REACT_TCPA_S = 180.0
+    REACT_FACTOR = 0.4  # a yielding target proceeds on its recorded path at 40 % of its recorded speed
+    REACT_MAX_DELAY_S = 600.0
+
+    def _react(self, kin, dt: float) -> None:
+        """Reactive-target ASSUMPTION: a moving historical target predicted (linear CPA) to pass closer than
+        max(150 m, own length) to the simulated own ship within 180 s yields by slowing down on its own recorded
+        path (time delay); it resumes recorded timing (no catch-up) once clear. Applied identically to every variant."""
+        tr = self.spec.traffic
+        tg, _, _ = self._tarr()
+        if not len(tg.ids):
+            return
+        L = self.spec.own.params.length_m.value
+        vo = np.array([kin.u * np.sin(np.radians(kin.course)), kin.u * np.cos(np.radians(kin.course))])
+        rx, ry = tg.x - kin.x, tg.y - kin.y
+        sog = np.nan_to_num(tg.sog, nan=0.0) * KN
+        cog = np.radians(np.nan_to_num(tg.cog, nan=0.0))
+        wx, wy = sog * np.sin(cog) - vo[0], sog * np.cos(cog) - vo[1]
+        ww = np.maximum(wx * wx + wy * wy, 1e-9)
+        tc = -(rx * wx + ry * wy) / ww
+        cpa = np.hypot(rx + wx * np.clip(tc, 0, None), ry + wy * np.clip(tc, 0, None))
+        yield_ = (np.hypot(rx, ry) < self.REACT_RANGE_M) & (tc > 0) & (tc < self.REACT_TCPA_S) & (cpa < max(150.0, L)) & (sog > 0.5 * KN)
+        new_rate = {}
+        for k, vid in enumerate(tg.ids):
+            if yield_[k] and tr.delay.get(vid, 0.0) < self.REACT_MAX_DELAY_S:
+                tr.delay[vid] = tr.delay.get(vid, 0.0) + (1.0 - self.REACT_FACTOR) * dt
+                new_rate[vid] = self.REACT_FACTOR
+        if new_rate.keys() - set(tr.rate):
+            self.metrics.reactive_yields += len(new_rate.keys() - set(tr.rate))
+        tr.rate = new_rate
 
     def _route_follow(self, x, y, base):
         sp = self.spec.own
@@ -317,7 +369,7 @@ class Session:
         tg, psi_all, beam_all = self._tarr()
         near = np.hypot(tg.x - kin.x, tg.y - kin.y) <= sp.captain_cfg.consider_range_m
         tg_n = tg.subset(near)
-        ass = self.captain.assess(kin, tg_n, self.t)
+        ass = self.captain.assess(kin, tg_n, self.t, sp.own.route)
         max_risk = max((a.risk_score for a in ass), default=0.0)
         _, _, xte = self._route_ref(kin.x, kin.y)
         if not sp.own.simulated and sp.own.route is not None:
@@ -328,7 +380,7 @@ class Session:
         elif sp.origin == "official":
             map_known = False
         self.metrics.update(self.t, dt, (kin.x, kin.y), kin.psi, tg_n.x, tg_n.y, psi_all[near], tg_n.length, beam_all[near],
-                            tg_n.ids, max_risk, xte, map_known)
+                            tg_n.ids, max_risk, xte, map_known, tg_n.quality)
         lvl_now = {a.target_id: a.risk_level.value for a in ass if a.risk_level.value in ("medium", "high", "critical")}
         for tid, lv in lvl_now.items():
             if self._last_levels.get(tid) != lv:
@@ -395,7 +447,7 @@ class Session:
                 vessels = [own] + tgts
                 near = rng <= sp.captain_cfg.consider_range_m
                 near_ids = {tid for tid, m in zip(tg.ids, near) if m}
-                ass = self.captain.assess(kin, tg.subset(near), self.t)
+                ass = self.captain.assess(kin, tg.subset(near), self.t, sp.own.route)
                 cpa = [CpaResult(own_id=own.vessel_id, target_id=a.target_id, t=self.t, range_m=a.range_m, bearing_deg=a.bearing_deg,
                                  cpa_m=a.cpa_m, tcpa_s=a.tcpa_s, diverging=a.tcpa_s < 0) for a in ass]
                 near_v = [own] + [v for v in tgts if v.vessel_id in near_ids]
@@ -408,14 +460,72 @@ class Session:
                                            vessel_id=sp.own.vessel_id, other_id=a.target_id,
                                            message=f"{a.encounter}: CPA {a.cpa_m:.0f} m, TCPA {a.tcpa_s:.0f} s"))
             show_captain = sp.ai_enabled or not sp.own.simulated
+            preds = self._predictions(own, kin, tg, ass) if own is not None else []
             return VizFrame(t=self.t, clock=self.clock(), vessels=vessels, cpa=cpa, risks=risks, decisions=self.decisions[-10:],
                             origin=sp.origin, mode=sp.mode, notice=sp.notice, assessments=ass,
-                            captain=self.captain.last if show_captain else None, metrics=self.metrics.summary())
+                            captain=self.captain.last if show_captain else None, metrics=self.metrics.summary(),
+                            predictions=preds, environment=self.environment())
+
+    def environment(self) -> dict:
+        sp = self.spec
+        if sp.nmap is not None:
+            mp = {"status": "known" if not sp.nmap.synthetic else "synthetic", "source": "synthetic map (SYNTHETIC)" if sp.nmap.synthetic else "official map"}
+        elif sp.basemap is not None:
+            mp = {"status": "land_only", "source": "OSM kıyı çizgisi (görsel; resmi harita değil)"}
+        else:
+            mp = {"status": "unknown", "source": None}
+        depth_known = sp.nmap is not None and bool(sp.nmap.by_layer.get("depth"))
+        cur = None if sp.current_en is None else {"east_mps": sp.current_en[0], "north_mps": sp.current_en[1],
+                                                   "speed_kn": round(float(np.hypot(*sp.current_en)) / KN, 2),
+                                                   "set_deg": round(float(np.degrees(np.arctan2(*sp.current_en))) % 360, 1)}
+        return {"map": mp, "depth": "known" if depth_known else "unknown",
+                "current": {"status": "input" if cur else "unknown", "source": sp.current_source, "value": cur},
+                "wind": {"status": "unknown", "source": None}}
+
+    def _predictions(self, own: VesselState, kin, tg, ass) -> list[dict]:
+        """Predicted paths with an ASSUMED uncertainty radius for the own ship (plan / route-following) and for
+        targets at medium risk or above (max 8). Display only: risk scoring uses the same predictors."""
+        from ..risk.scoring import position_uncertainty_m, predict_ctrv
+        sp = self.spec
+        taus = np.arange(0.0, 601.0, 30.0)
+        out = []
+        po = self.captain.predict_own_along_route(kin, sp.own.route, taus)
+        if po is None:
+            c = np.radians(kin.course)
+            po = (kin.x + kin.u * np.sin(c) * taus, kin.y + kin.u * np.cos(c) * taus)
+        ru = 10.0 + 0.03 * kin.u * taus  # own-model error (assumed 3 % of distance run)
+        lat, lon = sp.proj.to_latlon(po[0], po[1])
+        out.append({"id": own.vessel_id, "kind": "own", "level": None,
+                    "pts": [[round(float(a), 6), round(float(b), 6), float(t), round(float(r), 1)] for a, b, t, r in zip(lat, lon, taus, ru)]})
+        rank = sorted([a for a in ass if a.risk_level.value in ("medium", "high", "critical")], key=lambda a: -a.risk_score)[:8]
+        idx = {tid: i for i, tid in enumerate(tg.ids)}
+        for a in rank:
+            i = idx.get(a.target_id)
+            if i is None:
+                continue
+            X, Y = predict_ctrv(tg.x[i:i + 1], tg.y[i:i + 1], tg.cog[i:i + 1], tg.sog[i:i + 1], tg.rot[i:i + 1], taus)
+            r = position_uncertainty_m(tg.sog[i], taus, tg.age[i])
+            la, lo = sp.proj.to_latlon(X[0], Y[0])
+            out.append({"id": a.target_id, "kind": "target", "level": a.risk_level.value,
+                        "pts": [[round(float(p), 6), round(float(q), 6), float(t), round(float(rr), 1)] for p, q, t, rr in zip(la, lo, taus, r)]})
+        return out
 
     def _map_checks(self, vessels: list[VesselState]) -> list[RiskEvent]:
         out: list[RiskEvent] = []
         nmap = self.spec.nmap
+        bm = self.spec.basemap
         for v in vessels:
+            if nmap is None and bm is not None:
+                if not bool(bm.covered(v.lat, v.lon)[0]):
+                    out.append(RiskEvent(t=self.t, kind=RiskKind.coverage, level=RiskLevel.unknown, vessel_id=v.vessel_id,
+                                         message="Kıyı altlığı kapsamı dışı: karaya oturma riski BİLİNMİYOR"))
+                elif bool(bm.on_land(v.lat, v.lon)[0]):
+                    out.append(RiskEvent(t=self.t, kind=RiskKind.grounding, level=RiskLevel.critical, vessel_id=v.vessel_id,
+                                         message="Konum OSM kara poligonu içinde (görsel kıyı çizgisi, resmi harita değil)"))
+                else:
+                    out.append(RiskEvent(t=self.t, kind=RiskKind.grounding, level=RiskLevel.unknown, vessel_id=v.vessel_id,
+                                         message="Suda (OSM kıyı çizgisi) ama derinlik verisi yok: karaya oturma riski BİLİNMİYOR"))
+                continue
             if nmap is None:
                 out.append(RiskEvent(t=self.t, kind=RiskKind.coverage, level=RiskLevel.unknown, vessel_id=v.vessel_id,
                                      message="No nautical map loaded: grounding risk UNKNOWN"))

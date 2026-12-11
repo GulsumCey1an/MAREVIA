@@ -1,4 +1,4 @@
-# MAREVIA — Kullanım Kılavuzu (P2)
+# MAREVIA — Kullanım Kılavuzu (P3, v0.3.0)
 
 > Yarışma prototipidir. **Sertifikalı bir seyir sistemi değildir.** Tarihsel AIS kayıtları **canlı trafik değildir.**
 
@@ -16,6 +16,9 @@ cd C:\Users\GULSUM\Desktop\MAREVIA
 | Demo (önerilen) | `powershell -ExecutionPolicy Bypass -File scripts\start.ps1` | Tek süreç. Tarayıcıda **http://127.0.0.1:8000** açın. Pencereyi kapatmayın; durdurmak için `Ctrl+C`. |
 | Geliştirme | `powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -Mode dev` | API :8000 + Vite :5173 → **http://127.0.0.1:5173** |
 | Testler | `powershell -ExecutionPolicy Bypass -File scripts\test.ps1` | pytest + TypeScript kontrolü + üretim derlemesi |
+| Arayüz testi (isteğe bağlı) | `.venv\Scripts\pip install -r backend\requirements-dev.txt` sonra sunucu açıkken `cd backend; ..\.venv\Scripts\python tools\e2e_ui.py ..\data\derived\e2e` | Chrome ile 22 tıklama/görünüm kontrolü; dış ağ engellenir (çevrimdışı kanıtı) |
+
+**İnternet gerekmez.** Boğaz kıyı çizgisi, yer adları ve köprüler yazılımla birlikte gelir (OpenStreetMap, © OSM katkıcıları, ODbL). İnternet varsa “Çevrimiçi OSM karoları” katmanı ek görsel sağlar.
 
 Arka ucu elle başlatmak gerekirse: `cd backend` sonra `..\.venv\Scripts\python -m uvicorn marevia.api.app:app --host 127.0.0.1 --port 8000`.
 
@@ -44,21 +47,74 @@ Arka ucu elle başlatmak gerekirse: `cd backend` sonra `..\.venv\Scripts\python 
 
 ## 4. Ekran öğeleri
 
-### Üst çubuk
-- **RESMİ VERİ / SENTETİK VERİ** rozeti: veri kökeni. **TARİHSEL REPLAY / KARŞI-OLGUSAL / SENTETİK SİMÜLASYON**: oturum modu.
-- **KAYIT UTC / SİM UTC**: gösterilen anın UTC saati. **BACKEND**: sunucu bağlantısı.
+### Jüri modu ve Gelişmiş mod
+Üst çubuktaki **Jüri / Gelişmiş** düğmesi ekranı değiştirir. Seçim tarayıcıda hatırlanır.
+- **Jüri**: Sade ekran. Sekmeler: **Jüri demosu**, **Gerçek AIS**, **Anomali**. Kaptan paneli kısa, CPA tablosu en riskli 6 hedefle sınırlıdır.
+- **Gelişmiş**: Bütün sekmeler, alt **Analiz** çekmecesi ve tam tablolar.
+
+### Üst çubuk (her zaman görünür)
+- **Mod rozeti** (büyük): oturumun ne olduğunu gösterir. **TARİHSEL REPLAY** (kayıt oynatılıyor), **KARŞI-OLGUSAL** (kendi tanker simüle ediliyor) veya **SENTETİK SİMÜLASYON**. Oturum yoksa **OTURUM YOK** yazar.
+- **Köken rozeti**: **RESMİ VERİ** ya da **SENTETİK VERİ**.
+- **Oturum etiketi**: yüklü oturumun adı ve tarihi (ör. “2026-09-28 · tanker #8995”).
+- **AI rozeti**: **AI KONTROLDE** (kaptan tankeri yönetiyor), **AI KAPALI** (yardımsız temel çizgi), **AI DANIŞMAN** (yalnızca öneri; tarihsel replay).
+- **Sertifikalı seyir sistemi değildir**: hatırlatma.
+- **? Yardım**: bütün kısaltmaların (CPA, TCPA, COG, SOG, HDG, ROT, domen, COLREG…) Türkçe sözlüğü.
+- **KAYIT UTC / SİM UTC**: ekrandaki anın saati. Resmî veride “KAYIT” yazar, yani bu saat kaydın zamanıdır, şimdiki zaman değildir.
+- **BACKEND**: ● ÇEVRİMİÇİ veya ● BAĞLANTI YOK.
 
 ### Sol panel sekmeleri
-- **Sentetik**: kontrollü senaryolar (gerçek coğrafya değil). “AI kaptan açık yükle” kutusu.
-- **Gerçek AIS**: yukarıdaki akış.
-- **Kalite**: veri kalitesi panosu — kayıt sayıları, kullanılabilir oran, günlük çubuklar, kalite bayrakları (kopya, çelişen konum, fiziksel olmayan sıçrama, zaman penceresi dışı…), sentinel değerler (91/181, 102.3, 360, 511, −128 → “mevcut değil”), gemi tipi sınıfları, ölçülen tanker davranışı.
-- **Veri**: dosya yükleme, şema, normalize (P1). “İzler” düğmesi normalize edildikten sonra açılır. Resmî günlük dosyalar burada değil, “Gerçek AIS”te işlenir.
+- **Jüri demosu / Demo**: 4 hazır adım içerir: sentetik baş-başa, sentetik çoklu tehdit, gerçek tarihsel replay ve gerçek karşı-olgusal. **Başlat** düğmesi senaryoyu yükler ve oynatır. Hız 5×/10×/30× seçilebilir. Her adımda “ne söylenecek” notu vardır. Adımlar her seferinde aynı veriyi seçer, bu yüzden tekrarlanabilir.
+- **Sentetik**: kontrollü senaryolar (gerçek coğrafya değildir; gerçek kıyı çizgisi gizlenir). “AI kaptan açık yükle” kutusu bulunur.
+- **Gerçek AIS**: 3. bölümdeki akış. Üstteki **yüklü oturum kutusu** şu an çalışan oturumu gösterir. Karşı-olgusal modda ek seçenekler vardır:
+  - **Reaktif hedefler (VARSAYIM)**: Diğer gemiler kayıtlı izlerinde kalır, ama 1 deniz mili içinde ve 3 dakikadan kısa sürede yakın geçiş öngörülürse hızlarını %40'a düşürür. Bu, gerçek davranış değildir; yalnızca duyarlılık analizi içindir.
+  - **Akıntı (set °, hız kn)**: İsteğe bağlı operatör girdisi. Tek ve düzgün bir akıntı olarak uygulanır. Boş bırakılırsa akıntı BİLİNMİYOR sayılır ve modellenmez.
+- **Anomali** (bonus): Bir tarih seçip **Anomalileri tespit et** düğmesine basın. Olaylar tipe göre süzülebilir (Tümü, Konum sıçraması…). Bir olaya tıklayınca harita oraya gider. Kurallar:
+  - **Konum sıçraması**: iki kayıt arasında fiziksel olarak imkânsız yer değiştirme.
+  - **AIS boşluğu**: 50 m ve üzerindeki gemide uzun süre kayıt gelmemesi.
+  - **Hız sınırı**: tanker/yük gemisinin (tip 70–89) Boğaz içinde 2 dakikadan uzun süre 10 kn'ı aşması (10 kn referansı doğrulanmalıdır).
+  - **SOG tutarsızlığı**: bildirilen hız ile konumlardan hesaplanan hızın uyuşmaması.
+  - **HDG–COG uyumsuzluğu**: pruva yönü ile hareket yönü arasında büyük fark.
+  - **Beklenmeyen duruş**: kıyıdan 250 m'den uzakta durma.
+  - **Statik veri tutarsızlığı**: aynı gemi için değişen boyut veya tip.
+  - **Geçiş hızı aykırı değeri**: diğer tanker geçişlerinden çok farklı hız (MAD z>3).
+- **Kalite** (Gelişmiş): veri kalitesi panosu ve **harita hizalama doğrulaması**. Örnek: 103,502 tanker konumunun 0'ı karada. Yüzdenin anlamı panelde açıklanır.
+- **Veri** (Gelişmiş): **Resmî veri sürümleri** → **Tara**. Her `data\official\<sürüm>` klasörü için şema ve uyumluluk durumu gösterilir:
+  - **uyumlu**: v1.0 şemasıyla aynı.
+  - **ek alanlı uyumlu**: v1.0 şemasında olmayan ek alanlar var; bu alanlar yok sayılır.
+  - **adaptör gerekli**: içe aktarma reddedilir. Yeni bir biçim tahmin edilmez.
+  - **JSON yok**.
+  Aynı sekmede dosya yükleme, şema ve normalize (P1) araçları da vardır.
 
 ### Harita
-- Turkuaz ok = kendi tanker, beyaz = hedefler, turuncu = seçili. Yakınlaşınca gerçek ölçekli gövde.
-- Çizgiler: 6 dk hız vektörü, turuncu kesikli = CPA hattı, mor kesikli = **rota** (gerçek veride “kayıtlı iz, geçiş planı olarak”).
-- **Çevrimiçi altlık**: OpenStreetMap görseli (internet gerekir). **Yalnızca görsel bağlam**; karaya oturma kontrollerinde kullanılmaz.
-- “Resmî harita yok · karaya oturma riski BİLİNMİYOR”: resmî harita/batimetri verilmediği için sığlık/kara riski **bilinmiyor** sayılır, asla “güvenli” sayılmaz.
+- **Kendi tanker**: turkuaz renkli, halesi ve “KENDİ TANKER” etiketi var. Yakınlaştırınca gerçek ölçekli gövde görünür.
+- **Hedefler** risk seviyesine göre renklenir:
+  - kırmızı = KRİTİK
+  - turuncu = YÜKSEK
+  - sarı = ORTA
+  - yeşil = DÜŞÜK
+  - gri = YOK
+  - mor = BİLİNMİYOR
+
+  Risk taşımayan hedefler **soluk** gösterilir (katmandan kapatılabilir). Bir gemiye tıklayınca açıklamalı bilgi kutusu açılır: ad/iz, tip, hız, rota, CPA/TCPA, risk, veri kalitesi ve veri yaşı.
+- **Sağ üst düğmeler:**
+  - **◎ Takip**: kendi tanker hep ortada kalır.
+  - **⌖ Gemiye git**: kendi tankere yakınlaşır.
+  - **⤢ Rotayı sığdır**: tüm geçiş planını ekrana sığdırır.
+  - **☰ Katmanlar**: katman panelini açar.
+- **Katmanlar:**
+  - **Kıyı çizgisi / kara**: OSM kara alanları. Yalnızca kara teması için kullanılır; **derinlik yoktur**.
+  - **Yer adları**: semt adları.
+  - **Köprü ve deniz işaretleri**: OSM köprüleri, şamandıralar ve fenerler. Şamandıralar 25 m tamponla sabit engel sayılır; bu bir varsayımdır.
+  - **Çevrimiçi OSM karoları**: internet gerekir; yalnızca görsel amaçlıdır.
+  - **Rota / geçiş planı**: mor kesikli çizgi. Gerçek veride kayıtlı izdir ve geçiş planı olarak kullanılır.
+  - **Emniyet koridoru**: turkuaz bant. Gerçek veride kayıtlı izin ±200 m'si “bilinen su” kabul edilir; dışı bilinmeyen sudur ve cezalandırılır.
+  - **Tahmini iz + belirsizlik**: riskli hedeflerin önümüzdeki dakikalardaki öngörülen izi. Halkalar konum belirsizliğini gösterir ve zamanla ve veri yaşıyla büyür.
+  - **CPA hatları (riskli)**: yalnızca ORTA ve üstü riskteki en fazla 6 hedef için çizilir. **Tüm CPA hatları** seçeneği hepsini gösterir.
+  - **İlgisiz hedefleri soluklaştır**.
+  - **Anomaliler**: Anomali sekmesinde bulunan olayların işaretleri.
+  - **Yüklenen izler**: Veri sekmesinden yüklenen izler.
+- **Alt bant**: harita kaynağını ve uyarıyı gösterir (“Görsel kıyı altlığı (OSM) · resmî seyir haritası değil · derinlik BİLİNMİYOR”). Sentetik senaryoda “SENTETİK HARİTA · gerçek coğrafya değildir” yazar.
+- **Risk alanı**: önümüzdeki 5 dakika için risk ısı haritasıdır. Olasılık değildir.
 
 ### Kontrol çubuğu
 - ▶ / ❚❚ oynat/duraklat, **+1s +10s +60s** adım, ⟲ sıfırla, hız çarpanı (1×–60×).
@@ -66,8 +122,19 @@ Arka ucu elle başlatmak gerekirse: `cd backend` sonra `..\.venv\Scripts\python 
 - **Risk alanı**: önümüzdeki 5 dk için hedeflerin öngörülen konumlarından türetilen risk ısı haritası (olasılık değildir).
 
 ### Sağ panel
-- **3B köprü görünümü**: kendi gemiden göreli görünüm.
+- **3B köprü görünümü** (SİMÜLE): kendi gemiden göreli görünüm.
+  - OSM karası nominal 25 m yükseklikle çizilir. Bu yükseklik ölçülmüş değildir.
+  - Hedefler risk renklidir ve üzerlerinde AR etiketi (ad, mesafe, CPA) vardır. Halkalar 0.5 nm aralıklıdır.
+  - Kamera düğmeleri: **İsk / Baş / Snc / Kıç** (iskele, baş, sancak, kıç yönüne bakış).
+  - Sentetik senaryoda kara çizilmez.
 - **AI Kaptan Kararı**:
+  - **Güvenlik kutusu**:
+    - **GÜVENLİ SEÇENEK VAR**: seçilen planda domen ihlali ve temas öngörülmüyor. Bu bir garanti değildir.
+    - **SINIRDA**: ihlal öngörülüyor ya da plan bilinmeyen suya çıkıyor.
+    - **GÜVENLİ SEÇENEK YOK**: değerlendirilen hiçbir manevra kritik sınırın dışında kalmıyor; operatör kararı gerekir.
+    - **RİSK YOK** veya **BİLİNMİYOR**.
+
+    Kutuda değerlendirilen seçenek sayısı ve en iyi açıklık indeksi de yazar (1'in altı domen ihlali, 0.5'in altı kritik).
   - Büyük satır: **ne yapılmalı** (ör. “Sancağa dön +20° → 045° · 9.5 kn”).
   - **Durum**: en riskli hedefler (karşılaşma tipi, kerteriz, mesafe, CPA, TCPA).
   - **Neden önemli**: plan korunursa öngörülen en yakın geçiş ve emniyet domeni indeksi (<1 = domen ihlali).
@@ -76,29 +143,27 @@ Arka ucu elle başlatmak gerekirse: `cd backend` sonra `..\.venv\Scripts\python 
   - **Güven**: veri kalitesi, harita, model ve çevre faktörlerinin çarpımı. Doğruluk iddiası değildir.
   - **Öngörülen risk** grafiği (8 dk), **belirsizlikler**, kırmızı **ACİL DURUM UYARISI** (en iyi seçenekle bile yakın temas öngörülürse).
   - “Veri yetersiz”: kendi geminin rota/hız verisi yoksa karar desteği devre dışı kalır.
-- **Gemi**: seçili geminin SOG/COG/HDG, boyutlar, **VERİ** (Ölçülen / Ara değer / ESKİ / Simülasyon) ve **veri yaşı**.
-- **CPA/TCPA tablosu**: 3 nm içindeki hedefler; **Durum** = COLREG karşılaşma sınıfı (Baş başa, Kesişme · yol ver, Yetişen…), **Risk** = 0–1 sezgisel skor.
+- **Gemi**: seçili geminin SOG/COG/HDG, boyutlar, **VERİ** (Ölçülen / Ara değer / ESKİ / Simülasyon) ve **veri yaşı**. **ESKİ** hedefin konumu tahmindir (kayıtta 3–10 dk boşluk var). Böyle hedeflerle temas, çatışma olarak değil “belirsiz temas” olarak sayılır.
+- **CPA/TCPA tablosu**: 3 nm içindeki hedefler, riske göre sıralı. Seçili gemi vurgulanır. Sütunlar:
+  - **CPA/TCPA**: doğrusal hesap; şimdiki rota ve hız korunursa en yakın geçiş.
+  - **Rota-CPA**: kendi tanker geçiş planını kıvrımlarıyla izlerse öngörülen en yakın geçiş. Risk skoru bu değeri kullanır. Boğaz virajlı olduğu için doğrusal CPA yanıltıcı olabilir.
+
+  Diğer sütunlar: **Durum** = COLREG karşılaşma sınıfı (Baş başa, Kesişme · yol ver, Yetişen…), **Risk** = 0–1 sezgisel skor.
 
 ### Alt “Analiz” çekmecesi (▾/▴ ile aç/kapat)
 - **Risk zaman çizelgesi**: maks. risk skoru (turkuaz) ve en yakın hedef mesafesi (kesikli); turuncu dikey çizgi = şimdi.
 - **AI vs yardımsız**: “Karşılaştırmayı çalıştır” aynı başlangıç koşullarıyla varyantları baştan sona koşar (gerçek veride: tarihsel kayıt, yardımsız simülasyon, AI destekli simülasyon). Bir transit ~1–3 dk sürer. Sonuç `data\derived\reports\` altına kaydedilir.
-  - Metrikler: min. mesafe, min. domen indeksi, kritik (≥0.8) ve yüksek (≥0.5) risk süreleri, çatışma (gövde teması), yakın geçiş, maks. rota sapması, geçiş süresi, karar değişikliği, acil manevra.
+  - Metrikler: min. mesafe, **belirsiz temas** (veri boşluğundaki hedefle), min. domen indeksi, kritik (≥0.8) ve yüksek (≥0.5) risk süreleri, çatışma (gövde teması), yakın geçiş, maks. rota sapması, geçiş süresi, karar değişikliği, acil manevra.
   - Sonuçlar ne çıkarsa o gösterilir; AI'ın daha kötü olduğu durumlar da dahil.
 - **What-if**: rota ofseti (°) ve hız (kn) girin → **Tahmin et**. Mevcut plan ile alternatif 8 dk ileri tahmin edilir; haritada kesikli tahmini izler çizilir (gerçekleşmemiştir).
 - **Denetim izi**: her karar değişikliği ve risk seviyesi değişikliği (zaman, eylem, gerekçe).
 - **Parametreler / Rapor**: tanker model parametreleri ve kaynakları (**measured_ais** ölçülen, **ais_static** gemi verisi, **assumed** varsayım); **Rapor (MD)** / **Rapor (JSON)** indirme.
 
-## 5. Jüri demo akışı (≈7 dk)
+## 5. Jüri demo akışı
 
-1. `scripts\start.ps1` → http://127.0.0.1:8000. Üst çubukta **● ÇEVRİMİÇİ** görünmeli.
-2. **Kalite** sekmesi: 53 gün, kayıt sayısı, kullanılabilir oran, bayraklar. “MMSI yok, izler takma kimlikli” notu.
-3. **Sentetik** → “syn_p2_multi_threat” → Yükle → ▶ 10×. Kaptan birden çok hedefe karşı sancağa manevra yapar; karar paneli kural, gerekçe ve reddedilen seçenekleri gösterir.
-   Ardından “syn_p2_head_on_collision_course”: sancak tarafında (sentetik) sığlık öngörüldüğü için kaptan iskeleye döner ve kırmızı “COLREG 14/15'ten sapma … Kural 2(b) … operatör onayı gerekir” uyarısını gösterir; “Reddedilen seçenekler”de sancak seçeneğinin nedeni “karaya/sığlığa giriş öngörülüyor” olarak yazar.
-4. Analiz → **AI vs yardımsız** → çalıştır: bu iki sentetik senaryoda yardımsız temel çizgide gövde teması var, AI'da yok (sentetik, kontrollü; regresyon testiyle korunur).
-5. **Gerçek AIS** → bir tarih → **TAM GEÇİŞ** tanker → **Tarihsel replay** → Yükle → ▶ 30×. Mavi bant: “canlı trafik değildir”. Kaptan önerileri “DANIŞMAN”.
-6. Aynı tankeri **Karşı-olgusal** + AI ile yükleyin → **Risk alanı** açın → **What-if** ile +20° deneyin.
-7. **AI vs yardımsız** karşılaştırması: sonuçları dürüstçe yorumlayın: 12 gerçek geçişte AI toplamda yardımsızdan daha iyi DEĞİLDİR (tepkisiz tarihsel trafik; bkz. P2_REPORT.md §4). Sakin bir geçiş (ör. 2026-10-22 #958) ile yoğun bir geçişi karşılaştırarak nedenini gösterin.
-8. **Rapor (MD)** indirin; denetim izini gösterin.
+Ayrıntılı ve zamanlı akış: **[JURY_DEMO_TR.md](JURY_DEMO_TR.md)**. Kısaca: **Jüri** modu → **Jüri demosu** sekmesi → 4 adımı sırayla **Başlat**.
+Gerçek veride AI ve yardımsız karşılaştırmasının dürüst sonucu (AI toplamda daha iyi değil): [P3_REPORT.md](P3_REPORT.md) §5.
+Formüller ve olası jüri soruları: [TECHNICAL_DEFENSE_TR.md](TECHNICAL_DEFENSE_TR.md). Sınırlar: [LIMITATIONS.md](LIMITATIONS.md).
 
 ## 6. Sık karşılaşılan hatalar
 
@@ -111,6 +176,8 @@ Arka ucu elle başlatmak gerekirse: `cd backend` sonra `..\.venv\Scripts\python 
 | “409 … normalize” (İzler/özet) | Önce **Normalize et**. |
 | Tanker listesi boş | O gün kuzeye geçiş kanıtı olan tanker yok; başka tarih seçin veya “geçişsizleri de göster”. |
 | Karşılaştırma uzun sürüyor | Normaldir (3 tam simülasyon). Düğme üzerindeki ilerlemeyi izleyin. |
-| Çevrimiçi altlık boş | İnternet yok; sistem altlık olmadan çalışır. |
+| Çevrimiçi altlık boş | İnternet yok. Paketli OSM kıyı çizgisi yine görünür; çevrimiçi katman isteğe bağlıdır. |
+| Veri sürümü “adaptör gerekli” | Yeni veri biçimi v1.0'dan farklı. İçe aktarma güvenlik için durdurulur; geliştirici `data/adapters.py` eşlemesini ekler. |
+| Jüri demosunda gerçek adım hata veriyor | Resmî veri içe aktarılmamış: Gelişmiş → Gerçek AIS → İçe aktar ve doğrula. |
 | `npm ci` hatası | `scripts\setup.ps1` yeniden çalıştırın (sunucuları durdurur, bir kez yeniden dener). |
 | Disk dolu uyarısı | `data\derived\` yeniden üretilebilir; gereksiz rapor/log dosyalarını silebilirsiniz (ham veriye dokunmayın). |

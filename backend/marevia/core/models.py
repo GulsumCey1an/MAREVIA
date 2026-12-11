@@ -204,6 +204,11 @@ class CaptainDecision(BaseModel):
     advisory_only: bool = False  # True in historical replay: the recorded ship did NOT follow this
     prediction: list[dict] = []  # predicted risk timeline for the selected plan [{tau, risk, min_dist_m}]
     cost: float | None = None
+    # P3: is any evaluated manoeuvre demonstrably safe? clear | marginal | no_safe_option | no_risk
+    safety_status: str = "no_risk"
+    safety_note: str | None = None
+    best_clearance_index: float | None = None  # best predicted min domain index over all options without contact/hazard
+    n_options: int = 0
 
 
 class VizFrame(BaseModel):
@@ -220,3 +225,6 @@ class VizFrame(BaseModel):
     assessments: list[TargetAssessment] = []
     captain: CaptainDecision | None = None
     metrics: dict | None = None
+    # P3: predicted trajectories with uncertainty radius [{id, kind: own|target, level, pts: [[lat, lon, tau_s, r_m]]}]
+    predictions: list[dict] = []
+    environment: dict | None = None  # map / depth / current / wind status with source labels

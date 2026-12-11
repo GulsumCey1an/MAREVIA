@@ -1,5 +1,6 @@
 import type { CaptainDecision, PredPoint, VizFrame } from "../api/types";
 import { fmt } from "../geo";
+import { SAFETY_TR } from "../ui";
 
 export const ACTION_TR: Record<string, string> = {
   keep_course: "Rota ve hızı koru", resume_route: "Rotaya dön", alter_starboard: "Sancağa dön", alter_port: "İskeleye dön",
@@ -29,7 +30,7 @@ export function PredChart({ data, h = 70 }: { data: PredPoint[]; h?: number }) {
   );
 }
 
-export function CaptainPanel({ frame }: { frame: VizFrame | null }) {
+export function CaptainPanel({ frame, simple }: { frame: VizFrame | null; simple?: boolean }) {
   const d: CaptainDecision | null | undefined = frame?.captain;
   const off = frame && !d;
   return (
@@ -39,7 +40,14 @@ export function CaptainPanel({ frame }: { frame: VizFrame | null }) {
       {off && <div className="empty">AI kaptan kapalı (yardımsız temel çizgi). Açmak için kontrol çubuğundaki “AI” düğmesini kullanın.</div>}
       {d && (
         <>
-          {d.warnings.map((w, i) => <div key={i} className="alert">{w}</div>)}
+          {d.safety_status && (
+            <div className={`safety safety-${d.safety_status}`} title={SAFETY_TR[d.safety_status]?.[1]}>
+              <b>{SAFETY_TR[d.safety_status]?.[0] ?? d.safety_status}</b>
+              <span className="small">{d.safety_note ?? SAFETY_TR[d.safety_status]?.[1]}
+                {d.best_clearance_index != null && ` · en iyi ulaşılabilir domen indeksi ${fmt(d.best_clearance_index, 2)} (${d.n_options} seçenek)`}</span>
+            </div>
+          )}
+          {d.warnings.filter((w) => !w.startsWith("GÜVENLİ SEÇENEK YOK")).map((w, i) => <div key={i} className="alert">{w}</div>)}
           <div className={`decision act-${d.action}`}>
             <b>{ACTION_TR[d.action] ?? d.action}</b>
             <span className="mono">{d.course_offset_deg ? `${d.course_offset_deg > 0 ? "+" : ""}${d.course_offset_deg}°` : ""}
@@ -53,7 +61,7 @@ export function CaptainPanel({ frame }: { frame: VizFrame | null }) {
             <dd className="rules">{d.rules.map((r) => <span key={r} className="rule" title={RULE_TIP[r] ?? r}>{r.replace("COLREG-", "K")}</span>)}</dd>
           </dl>
           {d.rejected.length > 0 && (
-            <details>
+            <details open={!simple}>
               <summary>Reddedilen seçenekler ({d.rejected.length})</summary>
               <table><tbody>{d.rejected.map((r, i) => (
                 <tr key={i}><td>{r.label}</td><td className="dim">{r.reason}</td><td className="mono">{r.cost == null ? "—" : fmt(r.cost)}</td></tr>))}
@@ -65,9 +73,9 @@ export function CaptainPanel({ frame }: { frame: VizFrame | null }) {
               Güven <b className="mono">{(d.confidence * 100).toFixed(0)}%</b></span>
             <span className="small dim">t={fmt(d.t, 0)} s</span>
           </div>
-          <div className="factors">{Object.entries(d.confidence_factors).map(([k, v]) => (
+          {!simple && <div className="factors">{Object.entries(d.confidence_factors).map(([k, v]) => (
             <div key={k} title={FACTOR_TR[k] ?? k}><label>{FACTOR_TR[k] ?? k}</label><div className="bar"><div style={{ width: `${v * 100}%` }} /></div></div>))}
-          </div>
+          </div>}
           {d.prediction.length > 0 && (<><label className="lbl">Seçilen plan için öngörülen risk (8 dk)</label><PredChart data={d.prediction} /></>)}
           {d.uncertainties.length > 0 && <ul className="unc">{d.uncertainties.map((u, i) => <li key={i}>{u}</li>)}</ul>}
         </>

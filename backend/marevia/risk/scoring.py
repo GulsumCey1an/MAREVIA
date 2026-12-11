@@ -114,3 +114,19 @@ def predict_ctrv(x, y, cog_deg, sog_kn, rot_deg_min, taus, turn_horizon_s: float
     X = x[:, None] + dx_turn + v_ * np.sin(c_end) * rest
     Y = y[:, None] + dy_turn + v_ * np.cos(c_end) * rest
     return X, Y
+
+
+# --- prediction uncertainty (ASSUMED model, documented; not calibrated) ---
+UNC_BASE_M = 10.0  # AIS position noise + antenna offset
+UNC_COG_DEG = 5.0  # course uncertainty of a constant-velocity / constant-turn prediction
+UNC_SOG_KN = 0.5  # speed uncertainty
+
+
+def position_uncertainty_m(sog_kn, tau_s, age_s=0.0):
+    """Radius (m) of the region a target can plausibly be in after tau_s seconds of prediction:
+    base + along/cross-track growth from course and speed uncertainty + drift during the data age."""
+    v = np.nan_to_num(np.asarray(sog_kn, float), nan=5.0) * 1852 / 3600
+    tau = np.asarray(tau_s, float)
+    age = np.nan_to_num(np.asarray(age_s, float), nan=0.0)
+    grow = v * np.sin(np.radians(UNC_COG_DEG)) + UNC_SOG_KN * 1852 / 3600
+    return UNC_BASE_M + grow * (tau + age) + np.where(age > 60, v * (age - 60), 0.0)

@@ -39,20 +39,51 @@ export interface CaptainDecision {
   situation: string; why_it_matters: string; rules: string[]; selected_reason: string; rejected: RejectedOption[];
   confidence: number; confidence_factors: Record<string, number>; uncertainties: string[]; warnings: string[];
   advisory_only: boolean; prediction: PredPoint[]; cost?: number | null;
+  safety_status?: "clear" | "marginal" | "no_safe_option" | "no_risk" | "unknown"; safety_note?: string | null;
+  best_clearance_index?: number | null; n_options?: number;
+}
+/** Predicted path with ASSUMED uncertainty radius: pts = [lat, lon, tau_s, radius_m]. */
+export interface Prediction { id: string; kind: "own" | "target"; level: RiskLevel | null; pts: [number, number, number, number][]; }
+export interface Environment {
+  map: { status: "known" | "synthetic" | "land_only" | "unknown"; source: string | null }; depth: "known" | "unknown";
+  current: { status: "input" | "unknown"; source: string | null; value: { speed_kn: number; set_deg: number } | null };
+  wind: { status: "unknown"; source: string | null };
 }
 export type Metrics = Record<string, number | string | null | string[]>;
 export interface VizFrame {
   t: number; clock: SimClockState; vessels: VesselState[]; cpa: CpaResult[]; risks: RiskEvent[];
   decisions: NavigationDecision[]; origin: DataOrigin;
   mode?: SessionMode; notice?: string | null; assessments?: TargetAssessment[]; captain?: CaptainDecision | null;
-  metrics?: Metrics | null;
+  metrics?: Metrics | null; predictions?: Prediction[]; environment?: Environment | null;
 }
 export interface ParamInfo { value: number; source: string; note: string; }
 export interface SessionInfo {
   session_id: string; title: string; mode: SessionMode; origin: DataOrigin; ai_enabled: boolean; notice: string | null;
   duration_s: number; epoch_utc: string; meta: Record<string, unknown>;
-  own: { id: string; name: string | null; params: Record<string, ParamInfo> }; map: "synthetic" | "official" | "none";
+  own: { id: string; name: string | null; params: Record<string, ParamInfo> }; map: "synthetic" | "official" | "osm_land_only" | "none";
+  environment?: Environment;
 }
+export interface AnomalyEvent {
+  type: string; severity: "low" | "medium" | "high"; rule: string; track_id: number; ship_type?: number | null; type_class?: string | null;
+  length_m?: number | null; t_start: number | null; t_end: number | null; lat: number | null; lon: number | null; detail: string; date?: string;
+}
+export interface Anomalies { date: string; counts: Record<string, number>; rules: Record<string, string>; severity: Record<string, string>;
+  events: AnomalyEvent[]; truncated: boolean; notice: string; compute_s?: number; }
+export interface Compatibility {
+  status: "compatible" | "compatible_with_extras" | "needs_adapter" | "no_json";
+  missing?: Record<string, string[]>; extra?: Record<string, string[]>; time_formats?: string[]; notes: string[]; errors?: { file: string; error: string }[];
+}
+export interface VersionInfo {
+  version: string; dataset_id: string; files: number; bytes: number; kinds: Record<string, number>; compatibility: Compatibility;
+  non_json: { file: string; kind: string; adapter: string }[]; ingest: { days: number; pending_files: number } | null;
+}
+export interface BasemapValidation {
+  basemap_source: string; days_sampled: number; days_total: number; moving_fixes: number; moving_fixes_on_land: number;
+  moving_on_land_pct: number | null; tanker_transit_fixes: number; tanker_transit_fixes_on_land: number; interpretation: string;
+}
+export interface LocalLand { lat: number; lon: number; radius_m: number; polygons: { outer: [number, number][]; holes: [number, number][][] }[]; source: string; }
+export interface DemoStep { id: string; kind: "synthetic" | "historical_replay" | "counterfactual"; title: string; say: string;
+  scenario_hint?: string; ai?: boolean; dataset_id?: string; date?: string; track_id?: number; }
 export interface OfficialDataset { dataset_id: string; version: string; raw_files: number; ingested_days: number; pending_files: number; raw_bytes: number; }
 export interface OfficialDay { date: string; vessels: number; tankers: number; positions: number; usable: number; transits_complete: number; transits_partial: number; }
 export interface Transit {

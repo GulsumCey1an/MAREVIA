@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
-import type { OfficialDataset } from "../api/types";
+import type { BasemapValidation, OfficialDataset } from "../api/types";
 
 type Q = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -16,6 +16,8 @@ export function QualityPanel({ onError }: { onError: (e: unknown) => void }) {
   const [sets, setSets] = useState<OfficialDataset[] | null>(null);
   const [q, setQ] = useState<Q | null>(null);
   const [prof, setProf] = useState<Q | null>(null);
+  const [bv, setBv] = useState<BasemapValidation | null>(null);
+  const [bvBusy, setBvBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => { api.official().then(setSets).catch((e) => { setSets([]); onError(e); }); }, [onError]);
@@ -35,6 +37,16 @@ export function QualityPanel({ onError }: { onError: (e: unknown) => void }) {
   const maxP = Math.max(...daily.map((d) => d.positions), 1);
   return (
     <div className="panel-body quality">
+      <div className="ds">
+        <div className="row-between"><b>Harita hizalama doğrulaması</b>
+          <button disabled={bvBusy} onClick={() => { setBvBusy(true); api.basemapValidation(ds).then(setBv).catch(onError).finally(() => setBvBusy(false)); }}>
+            {bvBusy ? "Ölçülüyor…" : "Ölç"}</button></div>
+        <p className="hint">OSM kıyı çizgisinin konum doğruluğu gerçek AIS ile ölçülür: hareket eden gemilerin (SOG ≥3 kn) ve tam geçiş yapan
+          tankerlerin karaya düşen konum oranı.</p>
+        {bv && <div className="small">Tanker geçiş konumu: <b className="mono">{n(bv.tanker_transit_fixes)}</b> · karada: <b className="mono">{n(bv.tanker_transit_fixes_on_land)}</b><br />
+          Tüm hareketli konum: <b className="mono">{n(bv.moving_fixes)}</b> · karada: <b className="mono">{n(bv.moving_fixes_on_land)}</b> ({bv.moving_on_land_pct}%) ·
+          {" "}{bv.days_sampled}/{bv.days_total} gün örneklendi<br /><span className="dim">{bv.interpretation}</span></div>}
+      </div>
       <h3>Veri kalitesi · {ds}</h3>
       <div className="grid2">
         <div className="kv"><label>GÜN</label><b className="mono">{q.days} ({q.date_first} → {q.date_last})</b></div>

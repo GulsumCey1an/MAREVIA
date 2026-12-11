@@ -3,7 +3,15 @@
 Simulation and decision-support platform for a tanker transiting the Istanbul Bosphorus from south to north.
 **Competition prototype. It is not a certified navigation system.**
 
-Turkish user guide (commands, panels, jury demo, troubleshooting): **[USER_GUIDE_TR.md](USER_GUIDE_TR.md)**. Phase 2 report: **[P2_REPORT.md](P2_REPORT.md)**.
+Docs:
+- [USER_GUIDE_TR.md](USER_GUIDE_TR.md): Turkish guide to every screen and button.
+- [JURY_DEMO_TR.md](JURY_DEMO_TR.md): timed jury demo.
+- [TECHNICAL_DEFENSE_TR.md](TECHNICAL_DEFENSE_TR.md): formulas and likely questions.
+- [P3_REPORT.md](P3_REPORT.md) and [P2_REPORT.md](P2_REPORT.md): phase reports.
+- [REQUIREMENTS_MATRIX.md](REQUIREMENTS_MATRIX.md): requirements traceability.
+- [LIMITATIONS.md](LIMITATIONS.md): known limitations.
+
+**Honest result:** on 12 real transits the AI captain is *not* better than the unassisted baseline in aggregate. Details are in P3_REPORT §5.
 
 ## Quick start (Windows, offline after setup)
 
@@ -12,7 +20,15 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1   # once: .venv + npm
 powershell -ExecutionPolicy Bypass -File scripts\start.ps1   # demo: http://127.0.0.1:8000 (single process)
 powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -Mode dev   # dev: API :8000 + Vite :5173
 powershell -ExecutionPolicy Bypass -File scripts\test.ps1    # pytest + typecheck + build
+# optional UI E2E (server running; external hosts blocked = offline proof)
+.venv\Scripts\pip install -r backend\requirements-dev.txt
+cd backend; ..\.venv\Scripts\python tools\e2e_ui.py ..\data\derived\e2e
 ```
+
+Evaluation tools, run from `backend/`:
+- `python tools/audit_real.py N out.json`: real-data audit.
+- `python tools/eval_counterfactual.py DATES PER_DATE out.json [workers] [def|emp] [reactive]`: AI vs unassisted comparison.
+- `python tools/fetch_basemap.py`: rebuild the OSM basemap. This step is optional, needs internet, and the result is already bundled.
 
 `setup.ps1` stops MAREVIA's own dev servers (node/python on ports 5173/8000) before `npm ci`, so Windows file locks do not break the install. If `npm ci` still fails, it removes `node_modules` and retries once.
 
@@ -27,6 +43,7 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1    # pytest + typechec
 | `data/derived/<dataset_id>/` | Manifest (sha256), normalized parquet files, validation reports. Can be regenerated | ignored |
 | `data/logs/` | One JSONL log per simulation session (seed, config version, events) | ignored |
 | `backend/fixtures/synthetic/` | **SYNTHETIC** test and demo data. Not real geography. MMSIs use MID 999 | committed |
+| `backend/marevia/geo/assets/bosphorus_basemap.geojson` | OSM coastline, places, bridges and seamarks (© OpenStreetMap contributors, ODbL). Used for display and land contact only; it has **no depth** | committed |
 
 To add a new data version, create a new folder. Nothing existing is rewritten. Dataset origin (`official` / `upload` / `synthetic`) is set by the folder the data sits in, and the UI labels each origin.
 
@@ -59,7 +76,11 @@ backend/marevia/
   simulation/  deterministic session (synthetic / historical replay / counterfactual), historical traffic,
                metrics, heatmap, what-if, AI-vs-baseline comparison, reports, JSONL log + audit trail
   geo/environment.py  bathymetry / current / weather adapters (unknown when absent)
-  api/app.py + api/p2_routes.py   FastAPI; serves frontend/dist at / when it exists
+  geo/basemap.py      bundled OSM basemap: land contact, fixed obstacles, AIS alignment validation
+  analytics/anomalies.py   deterministic AIS anomaly rules (bonus)
+  data/discovery.py   dataset version discovery, schema inspection, compatibility (v1.1 not assumed)
+  api/app.py + api/p2_routes.py + api/p3_routes.py   FastAPI; serves frontend/dist at / when it exists
+backend/tools/  audit_real, eval_counterfactual, e2e_ui (Playwright), fetch_basemap
 frontend/src/  React + TS + MapLibre (offline style) + Three.js
 ```
 
@@ -76,3 +97,7 @@ P2: `GET /api/official` · `POST /api/official/{ds}/ingest` (job) · `GET /api/o
 `GET /api/official/{ds}/days/{date}/tankers` · `GET /api/official/{ds}/days/{date}/track/{track_id}` · `POST /api/replay/load` ·
 `GET /api/sim/info|timeline|audit|route|heatmap|params` · `POST /api/sim/ai` · `POST /api/sim/whatif` · `POST /api/sim/compare` (job) ·
 `GET /api/jobs/{id}` · `GET /api/sim/report?format=json|md`
+
+P3: `GET /api/basemap` · `GET /api/basemap/validation` · `GET /api/basemap/local?lat=&lon=&radius_m=` · `GET /api/official/versions` ·
+`GET /api/official/{ds}/anomalies?date=` · `GET /api/demo/plan`. `POST /api/replay/load` also accepts `use_basemap`, `current_set_deg`,
+`current_kn` and `reactive_targets`.

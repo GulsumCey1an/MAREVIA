@@ -1,4 +1,5 @@
 import type {
+  Anomalies, BasemapValidation, DemoStep, LocalLand, VersionInfo,
   AuditItem, Comparison, DatasetInfo, Health, Heatmap, Job, MapLayers, OfficialDataset, OfficialDay, ScenarioEntry, SchemaReport,
   SessionInfo, SimClockState, TankerRow, TimelinePoint, ValidationReport, VizFrame, WhatIf,
 } from "./types";
@@ -43,8 +44,16 @@ export const api = {
   days: (ds: string) => req<OfficialDay[]>(`/api/official/${enc(ds)}/days`),
   tankers: (ds: string, date: string, includeAll = false) =>
     req<{ date: string; tankers: TankerRow[]; gate_note: string }>(`/api/official/${enc(ds)}/days/${enc(date)}/tankers?include_all=${includeAll}`),
-  replay: (body: { dataset_id: string; date: string; track_id: number; mode: string; ai_enabled: boolean }) =>
+  replay: (body: { dataset_id: string; date: string; track_id: number; mode: string; ai_enabled: boolean;
+    use_basemap?: boolean; current_set_deg?: number | null; current_kn?: number | null }) =>
     post<{ session: SessionInfo; frame: VizFrame; map_dataset_id: null }>("/api/replay/load", body),
+  // ---- P3 ----
+  basemap: () => req<GeoJSON.FeatureCollection & { properties?: Record<string, unknown> }>("/api/basemap"),
+  basemapLocal: (lat: number, lon: number, radius_m = 6000) => req<LocalLand>(`/api/basemap/local?lat=${lat}&lon=${lon}&radius_m=${radius_m}`),
+  basemapValidation: (ds = "official.v1.0") => req<BasemapValidation>(`/api/basemap/validation?dataset_id=${enc(ds)}`),
+  versions: () => req<VersionInfo[]>("/api/official/versions"),
+  anomalies: (ds: string, date: string) => req<Anomalies>(`/api/official/${enc(ds)}/anomalies?date=${enc(date)}`),
+  demoPlan: () => req<{ steps: DemoStep[]; note: string }>("/api/demo/plan"),
   job: <T>(id: string) => req<Job<T>>(`/api/jobs/${enc(id)}`),
   // ---- P2: session analysis ----
   info: () => req<SessionInfo>("/api/sim/info"),

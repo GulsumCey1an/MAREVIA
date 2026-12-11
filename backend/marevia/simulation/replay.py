@@ -33,7 +33,10 @@ def _nz(v):
 def build_replay_spec(store: OfficialStore, dataset_id: str, date: str, track_id: int, mode: str,
                       transit: dict | None = None, t0: float | None = None, t1: float | None = None,
                       profile: dict | None = None, nmap: NauticalMap | None = None, ai_enabled: bool = True,
-                      domain=None) -> SessionSpec:
+                      domain=None, use_basemap: bool = True, current: dict | None = None,
+                      reactive_targets: bool = False) -> SessionSpec:
+    """current: optional uniform current {"set_deg": direction TOWARDS (deg true), "speed_kn", "source"} — explicit input
+    only (operator/official). Without it the current is UNKNOWN and not modelled."""
     if mode not in ("historical_replay", "counterfactual"):
         raise ValueError("mode must be historical_replay or counterfactual")
     if nmap is not None and nmap.synthetic:
@@ -96,18 +99,41 @@ def build_replay_spec(store: OfficialStore, dataset_id: str, date: str, track_id
                   u_ref_kn=float(np.nanmedian(sog)), ship_type=int(st["ship_type"]) if _nz(st.get("ship_type")) is not None else None,
                   track_id=str(int(track_id)))
     day = date
+    bm = None
+    if nmap is None and use_basemap:
+        from ..geo.basemap import load_basemap
+        bm = load_basemap()
+    cur_en, cur_src = current_vector(current)
     if mode == "historical_replay":
         notice = (f"TARİHSEL AIS KAYDI ({day}) — canlı trafik DEĞİLDİR. Kaptan önerileri yalnızca danışma amaçlıdır; "
                   "kayıttaki gemi bu önerileri almamış ve uygulamamıştır.")
     else:
         notice = (f"KARŞI-OLGUSAL SİMÜLASYON ({day}) — kendi tanker simüle edilir (tarihsel başlangıç durumundan); diğer gemiler "
                   "tarihsel kayıttan oynatılır ve simüle gemiye TEPKİ VERMEZ.")
+        if reactive_targets:
+            notice = (f"KARŞI-OLGUSAL SİMÜLASYON ({day}) — kendi tanker simüle; diğer gemiler kayıtlı izlerinde ilerler ve VARSAYILAN "
+                      "reaktif modelle yakın tehlikede yavaşlar (gerçek davranış değil, duyarlılık analizi).")
     return SessionSpec(
         session_id=f"{dataset_id}/{date}/T{int(track_id)}/{mode}", title=f"{name} · {date}", mode=mode, origin="official",
         epoch_utc=datetime.fromtimestamp(t0, tz=timezone.utc),
         duration_s=(t1 - t0) * (COUNTERFACTUAL_TIME_FACTOR if mode == "counterfactual" else 1.0), dt_s=1.0, seed=0, own=own, traffic=traffic,
         proj=proj, nmap=nmap, ai_enabled=ai_enabled if mode == "counterfactual" else False, context_rules=["COLREG-9"],
-        notice=notice, **({"domain": domain} if domain is not None else {}),
+        notice=notice, **({"domain": domain} if domain is not None else {}), basemap=bm,
+        current_en=cur_en if mode == "counterfactual" else None, current_source=cur_src if mode == "counterfactual" else None,
+        reactive_targets=reactive_targets and mode == "counterfactual",
         meta={"dataset_id": dataset_id, "date": date, "track_id": int(track_id), "t0_unix": t0, "t1_unix": t1,
               "transit": transit, "n_tracks_in_window": len(traffic.tracks),
               "route_assumption": "recorded own track used as passage plan"})
+
+
+def current_vector(current: dict | None) -> tuple[tuple[float, float] | None, str | None]:
+    """{"set_deg", "speed_kn", "source"} -> ((east, north) m/s, source label). Validated; never defaulted."""
+    if not current:
+        return None, None
+    sk, sd = float(current.get("speed_kn", 0.0)), float(current.get("set_deg", 0.0))
+    if not (0.0 <= sk <= 8.0) or not (0.0 <= sd <= 360.0):
+        raise ValueError("current: speed_kn must be 0..8 and set_deg 0..360")
+    if sk == 0.0:
+        return None, None
+    v = sk * KN
+    return (v * float(np.sin(np.radians(sd))), v * float(np.cos(np.radians(sd)))), str(current.get("source") or "operator_input")

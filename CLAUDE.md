@@ -10,4 +10,6 @@ Follow @AGENTS.md (all rules apply). Session continuity: read PROJECT_STATUS.md,
 - Python: `.venv` (3.11, --system-site-packages). Global default `python` is also 3.11.6.
 - Official data: `data/official/v1.0/` (53 daily files, ~1.9 GB). Derived parquet + reports in `data/derived/official.v1.0/ais_v1/`
   (`REPORT_VERSION` in `analytics/official_reports.py` invalidates cached reports). Full real-data comparisons take ~2–3 min per transit.
-- User-facing guide: USER_GUIDE_TR.md. Phase report: P2_REPORT.md.
+- User-facing guide: USER_GUIDE_TR.md; jury: JURY_DEMO_TR.md, TECHNICAL_DEFENSE_TR.md. Phase reports: P2_REPORT.md, P3_REPORT.md.
+  Traceability: REQUIREMENTS_MATRIX.md; limits: LIMITATIONS.md.
+- Real AI-vs-baseline eval: `backend/tools/eval_counterfactual.py` (12 transits ≈ 15 min with 4 workers). E2E UI: `backend/tools/e2e_ui.py`.

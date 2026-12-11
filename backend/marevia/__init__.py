@@ -3,4 +3,4 @@
 NOT a certified navigation system.
 """
 
-__version__ = "0.2.0-p2"
+__version__ = "0.3.0-p3"

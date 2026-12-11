@@ -23,6 +23,8 @@ class Metrics:
         excluded from collision_events; nothing is hidden."""
         self.service = set(service_ids)
         self.service_contacts = 0
+        self.uncertain_contacts = 0
+        self.reactive_yields = 0  # reactive-target assumption: number of yield onsets (0 when the model is off)  # hull overlap with a target whose position is a stale/data-gap estimate
         self.min_dist_ns_m = math.inf
         self.dom = domain
         self.L, self.B = own_L, own_B
@@ -49,7 +51,9 @@ class Metrics:
         self._last = None
 
     def update(self, t: float, dt: float, own_xy, own_psi: float, tx, ty, tpsi, tL, tB, tids, max_risk: float,
-               xte: float | None, map_known: bool | None) -> None:
+               xte: float | None, map_known: bool | None, tq=None) -> None:
+        """tq: per-target data quality; 'stale' targets (held / data-gap estimates) never count as collisions
+        (P3 audit: they produced ghost contacts) but are reported as uncertain_contacts."""
         ox, oy = own_xy
         if self._last is not None:
             self.distance_m += math.hypot(ox - self._last[0], oy - self._last[1])
@@ -72,7 +76,8 @@ class Metrics:
         i = int(d.argmin())
         if d[i] < self.min_dist_m:
             self.min_dist_m, self.min_dist_target, self.min_dist_t = float(d[i]), tids[i], t
-        ns = np.array([tid not in self.service for tid in tids])
+        stale = np.array([q == "stale" for q in tq]) if tq is not None else np.zeros(len(tids), bool)
+        ns = np.array([tid not in self.service for tid in tids]) & ~stale
         if ns.any():
             self.min_dist_ns_m = min(self.min_dist_ns_m, float(d[ns].min()))
         p = math.radians(own_psi)
@@ -90,6 +95,9 @@ class Metrics:
             if own_poly.intersects(hull_polygon(tx[k], ty[k], tpsi[k], Lk, Bk)):
                 coll.add(tids[k])
         new = coll - self._in_collision
+        unc = {tids[k] for k in np.where(stale)[0]} & new
+        self.uncertain_contacts += len(unc)
+        new -= unc
         self.collisions += len(new - self.service)
         self.service_contacts += len(new & self.service)
         self._in_collision = coll
@@ -100,7 +108,7 @@ class Metrics:
             "min_distance_m": f(self.min_dist_m), "min_distance_target": self.min_dist_target, "min_distance_t_s": f(self.min_dist_t),
             "min_domain_index": f(self.min_domain_index), "critical_risk_s": f(self.critical_s), "high_risk_s": f(self.high_s),
             "collision_events": self.collisions, "near_miss_events": self.near_misses,
-            "service_craft_contacts": self.service_contacts, "min_distance_non_service_m": f(self.min_dist_ns_m),
+            "service_craft_contacts": self.service_contacts, "uncertain_contacts": self.uncertain_contacts, "reactive_yields": self.reactive_yields, "min_distance_non_service_m": f(self.min_dist_ns_m),
             "route_deviation_max_m": f(self.xte_max), "route_deviation_mean_m": f(self._xte_sum / self._xte_n) if self._xte_n else None,
             "distance_m": f(self.distance_m), "elapsed_s": f(self.duration_s), "route_completed_t_s": f(self.route_completed_t),
             "unknown_map_s": f(self.unknown_map_s), "manoeuvre_changes": self.manoeuvre_changes, "emergencies": self.emergencies,

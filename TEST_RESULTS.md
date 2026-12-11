@@ -1,5 +1,17 @@
 # TEST_RESULTS (real output only)
 
+## 2026-12-11 — P3
+| Check | Result |
+|---|---|
+| `scripts\test.ps1` | **95 passed** in 40 s (24 new P3 tests); tsc and vite build OK; `ALL CHECKS PASSED` |
+| UI E2E (`tools/e2e_ui.py`, Playwright and Chrome, external hosts **blocked**) | **22/22 passed**: offline load (0.4 s), offline OSM basemap, default jury mode, help modal, demo plan (4 steps), synthetic demo and mode badge, synthetic map hides the real coastline, captain safety status, advanced-mode tabs, replay badge, loaded-session box, "not live" notice, own-tanker label, CPA table (122 rows), row selection, follow, fit route, layer toggle, anomalies (253), version compatibility, no uncaught page errors, 0 blocked requests. The 3D view is checked only visually in screenshots, not by an assertion |
+| Real-data audit (`tools/audit_real.py`, 3 dates) | Replay position error 0 m; counterfactual initial state difference 0. CPA vs independent `compute_cpa`, median (p95): 37–52 m (222–383 m) before, 0.3 m (~2 m) after the COG fix. High or critical risk on stationary targets: 113/228/312 before, 0/0/7 after. The T82 ghost collision is gone |
+| Basemap alignment (`/api/basemap/validation`) | Tanker transit fixes on OSM land: **0 / 103,502**. Moving fixes on land: 0.22 % (small craft in creeks and marinas; median 238 m inland) |
+| Counterfactual, 12 transits, non-reactive (`tools/eval_counterfactual.py`, 4 workers) | Critical-risk time 11,449 → 11,195 s; high-risk time 16,753 → 17,495 s; collisions 8 → 12; service-craft contacts 4 → 0; uncertain contacts 4 → 3; near misses 26 → 35; completed 12 → 11; AI better/worse/equal 6/4/2 |
+| Same 12 transits, reactive-target **assumption** | Critical-risk time 8,135 → 10,452 s; high-risk time 13,415 → 15,687 s; collisions 0 → 8; near misses 7 → 23; completed 12 → 11; AI better/worse/equal 5/5/2. **AI is not better on real data** |
+| Performance (demo server, 2026-09-28 #8995, 237 targets) | Replay or counterfactual load 0.17–0.19 s; 600 × 1 s steps in 7.6 s (12.7 ms per simulated second, about 79× real time); `/api/sim/frame` 34 ms; `/api/basemap` 29 ms; anomaly detection 0.87 s per day; server RSS 238 MB after the E2E run |
+| Wall time per transit pair (eval) | 126–347 s, with 4 workers in parallel |
+
 ## 2026-12-11 — P2
 | Check | Result |
 |---|---|
