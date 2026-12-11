@@ -13,3 +13,5 @@ Follow @AGENTS.md (all rules apply). Session continuity: read PROJECT_STATUS.md,
 - User-facing guide: USER_GUIDE_TR.md; jury: JURY_DEMO_TR.md, TECHNICAL_DEFENSE_TR.md. Phase reports: P2_REPORT.md, P3_REPORT.md.
   Traceability: REQUIREMENTS_MATRIX.md; limits: LIMITATIONS.md.
 - Real AI-vs-baseline eval: `backend/tools/eval_counterfactual.py` (12 transits ≈ 15 min with 4 workers). E2E UI: `backend/tools/e2e_ui.py`.
+- Official scenarios: `backend/marevia/official/` + `python -m marevia.official.cli`. Results: DENEY_SONUCLARI.md, MODEL_CARD.md;
+  traceability RESMI_GEREKSINIM_KONTROLU.md (rules document NOT supplied). `cli test` ≈ 17 min, `cli open` ≈ 3 min.

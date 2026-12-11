@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import type { CaptainDecision, PredPoint, VizFrame } from "../api/types";
 import { fmt } from "../geo";
 import { SAFETY_TR } from "../ui";
@@ -6,9 +7,10 @@ export const ACTION_TR: Record<string, string> = {
   keep_course: "Rota ve hızı koru", resume_route: "Rotaya dön", alter_starboard: "Sancağa dön", alter_port: "İskeleye dön",
   slow_down: "Yavaşla", alter_starboard_slow: "Sancağa dön + yavaşla", alter_port_slow: "İskeleye dön + yavaşla",
   emergency: "ACİL: tam sancak + tam yol tornistan", insufficient_data: "Veri yetersiz",
+  hold_no_better_option: "DAHA İYİ SEÇENEK YOK — rota/hız korunuyor · operatör müdahalesi gerekli",
 };
 const FACTOR_TR: Record<string, string> = {
-  own_data: "Kendi gemi verisi", target_data: "Hedef verisi", map: "Harita", prediction_model: "Tahmin modeli", environment: "Çevre (akıntı/rüzgâr)",
+  own_data: "Kendi gemi verisi", target_data: "Hedef verisi", map: "Harita kapsamı",
 };
 export const RULE_TIP: Record<string, string> = {
   "COLREG-2": "Sorumluluk; yakın tehlikede kurallardan sapma", "COLREG-5": "Gözcülük", "COLREG-6": "Emniyetli hız",
@@ -33,6 +35,13 @@ export function PredChart({ data, h = 70 }: { data: PredPoint[]; h?: number }) {
 export function CaptainPanel({ frame, simple }: { frame: VizFrame | null; simple?: boolean }) {
   const d: CaptainDecision | null | undefined = frame?.captain;
   const off = frame && !d;
+  // alert grouping (no hiding): remember when each warning kind first appeared in the current continuous episode
+  const seen = useRef<Map<string, number>>(new Map());
+  const now = frame?.t ?? 0;
+  const keyOf = (w: string) => w.split(":")[0];
+  const active = new Set((d?.warnings ?? []).map(keyOf));
+  for (const k of [...seen.current.keys()]) if (!active.has(k) || now < (seen.current.get(k) ?? 0)) seen.current.delete(k);
+  for (const k of active) if (!seen.current.has(k)) seen.current.set(k, now);
   return (
     <section className="card captain">
       <h3>AI Kaptan Kararı {d?.advisory_only && <span className="tag tag-partial" title="Tarihsel replay: kayıtlı gemi bu öneriyi izlemedi">DANIŞMAN</span>}</h3>
@@ -44,10 +53,17 @@ export function CaptainPanel({ frame, simple }: { frame: VizFrame | null; simple
             <div className={`safety safety-${d.safety_status}`} title={SAFETY_TR[d.safety_status]?.[1]}>
               <b>{SAFETY_TR[d.safety_status]?.[0] ?? d.safety_status}</b>
               <span className="small">{d.safety_note ?? SAFETY_TR[d.safety_status]?.[1]}
-                {d.best_clearance_index != null && ` · en iyi ulaşılabilir domen indeksi ${fmt(d.best_clearance_index, 2)} (${d.n_options} seçenek)`}</span>
+              </span>
+              <span className="small dim" title="Domen indeksi: ufuk boyunca öngörülen en küçük (mesafe / emniyet domeni yarıçapı). 1'in altı domen ihlali, 0.5'in altı kritik. Temas veya harita tehlikesi öngörülen seçenekler 'en iyi' hesabına alınmaz.">
+                Seçilen plan min domen indeksi <b>{fmt(d.selected_clearance_index, 2)}</b> ·
+                tehlikesiz en iyi seçenek {d.best_clearance_index == null ? "YOK" : <b>{fmt(d.best_clearance_index, 2)}</b>} ·
+                {" "}{d.n_options_hazard_free ?? "?"}/{d.n_options} seçenek temas/harita tehlikesiz</span>
             </div>
           )}
-          {d.warnings.filter((w) => !w.startsWith("GÜVENLİ SEÇENEK YOK")).map((w, i) => <div key={i} className="alert">{w}</div>)}
+          {d.warnings.filter((w) => !w.startsWith("GÜVENLİ SEÇENEK YOK")).map((w, i) => {
+            const since = seen.current.get(keyOf(w)) ?? now; const dur = now - since;
+            return <div key={i} className={`alert ${dur > 10 ? "continuing" : ""}`}>
+              <span className="tag">{dur > 10 ? `DEVAM EDİYOR · t=${fmt(since, 0)} s'den beri (${fmt(dur, 0)} s)` : "YENİ"}</span> {w}</div>; })}
           <div className={`decision act-${d.action}`}>
             <b>{ACTION_TR[d.action] ?? d.action}</b>
             <span className="mono">{d.course_offset_deg ? `${d.course_offset_deg > 0 ? "+" : ""}${d.course_offset_deg}°` : ""}
@@ -69,11 +85,11 @@ export function CaptainPanel({ frame, simple }: { frame: VizFrame | null; simple
             </details>
           )}
           <div className="row-between">
-            <span className="small dim" title="Veri kalitesi, harita kapsamı ve model varsayımlarından türetilen güven; doğruluk iddiası değildir">
-              Güven <b className="mono">{(d.confidence * 100).toFixed(0)}%</b></span>
+            <span className="small dim" title="Kendi gemi verisi, hedef verisi ve harita kapsamından türetilen göstergeler. İstatistiksel olarak kalibre edilmemiştir; bir olasılık ya da doğruluk yüzdesi DEĞİLDİR.">
+              Veri göstergeleri <span className="tag">kalibre değil · olasılık değil</span></span>
             <span className="small dim">t={fmt(d.t, 0)} s</span>
           </div>
-          {!simple && <div className="factors">{Object.entries(d.confidence_factors).map(([k, v]) => (
+          {<div className="factors">{Object.entries(d.confidence_factors).map(([k, v]) => (
             <div key={k} title={FACTOR_TR[k] ?? k}><label>{FACTOR_TR[k] ?? k}</label><div className="bar"><div style={{ width: `${v * 100}%` }} /></div></div>))}
           </div>}
           {d.prediction.length > 0 && (<><label className="lbl">Seçilen plan için öngörülen risk (8 dk)</label><PredChart data={d.prediction} /></>)}

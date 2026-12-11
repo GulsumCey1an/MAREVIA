@@ -44,7 +44,8 @@ export function SimControls({ frame, setFrame, onError, info, setInfo, heatOn, o
       <div className="timeline">
         <div className="track"><div className="fill" style={{ width: c ? `${(100 * c.t) / c.duration_s}%` : "0%" }} /></div>
         <span className="mono">{c ? `${mmss(c.t)} / ${mmss(c.duration_s)}` : "senaryo yüklenmedi"}</span>
-        <span className={`status-pill ${c?.status ?? "idle"}`}>{(c?.status ?? "idle").toUpperCase()}</span>
+        <span className={`status-pill ${c?.status ?? "idle"}`} title="Oynatma durumu">{({ idle: "BOŞTA", ready: "HAZIR", running: "OYNATILIYOR", paused: "DURAKLATILDI", finished: "BİTTİ" } as Record<string, string>)[c?.status ?? "idle"]}</span>
+        {c?.note && <span className="small dim" title="Durumun nedeni">{c.note}</span>}
       </div>
     </div>
   );

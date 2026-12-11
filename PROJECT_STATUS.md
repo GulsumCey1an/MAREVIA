@@ -1,6 +1,6 @@
 # PROJECT_STATUS — MAREVIA
 
-Last update: 2026-12-11 · Phase: **P3 complete, waiting for approval for P4** · Version `0.3.0-p3` (config `p3.0`)
+Last update: 2026-12-12 · Phase: **Official compliance upgrade (trained AI captain) done; not committed to remote** · Version `0.3.0-p3` + official ML
 
 ## Environment (measured)
 Win10 Pro · i7-13620H · 15.7 GB RAM · RTX 4060 Laptop 8 GB (no CUDA toolkit; torch CPU) · **~11.6 GB free disk** ·
@@ -53,6 +53,30 @@ coverage), deterministic simulation, CPA/TCPA, offline MapLibre + Three.js dashb
 - **Tools:** `tools/e2e_ui.py` (Playwright, offline), `tools/eval_counterfactual.py` (parallel, reactive option), `tools/fetch_basemap.py`.
 - **Docs:** P3_REPORT, REQUIREMENTS_MATRIX, LIMITATIONS, JURY_DEMO_TR, TECHNICAL_DEFENSE_TR; updated USER_GUIDE_TR.
 
+## Official compliance upgrade — done 2026-12-12 (details: DENEY_SONUCLARI.md, MODEL_CARD.md, RESMI_GEREKSINIM_KONTROLU.md)
+- Official package `data/official/v1_kalan/` (unmodified). `kod/bogaz.py` and `kod/harita_kontrol.py` are imported as they are.
+  - The **rules document was not supplied**. There is no official score, and the export format is PROVISIONAL.
+- `backend/marevia/official/`:
+  - `package`, `geo` (forbidden raster, `Axis`, `AxisXY`).
+  - `scenario` (parser, causal traffic, duplicates: last record wins).
+  - `features`, `dataset` (d2: 169,783 rows; split by time and vessel; open scenarios and overlaps excluded).
+  - `model` (6 candidates; **ExtraTrees delta** selected by closed-loop validation).
+  - `safety` (shield v3: grounding and coverage enforced; traffic advisory; d_crit 79.6 m measured on train).
+  - `runner`, `evaluate`, `pseudo`, `cli` (info/dataset/train/calibrate/test/run/open/export).
+- API `api/official_routes.py`.
+  - UI "Resmî Senaryolar" tab (default): run and compare policies, player with explicit pause reasons, model → limit → applied action, shield reason, model evidence, upload.
+  - Remote OSM tiles removed (air-gapped).
+- Captain fixes (section 8):
+  - Constant 52 % confidence removed; best-index masking fixed.
+  - "Keep course" during an emergency is now labelled `hold_no_better_option`.
+  - Alert grouping added; status and pause notes in the simulation clock.
+- Results:
+  - Test split, 56 passages: AI 0 grounding, 56/56 completed. Contact-proxy steps 225 vs baseline 410 vs recorded 582. Passages with contact proxy 36 / 36 / 27.
+  - Open scenarios: 0 grounding for all policies. The AI is weak on acik_03 (min separation 28 m vs recorded 108 m) and best on acik_02 (165 m).
+- Fixed bugs:
+  - Recorded-track gap teleport (acik_03).
+  - Single-thread inference: 5.3 vs 14.3 ms per call, and reproducible.
+
 ## Architecture decisions (P2 additions)
 9. Official daily files are not normalized through the P1 path (422); they go through `OfficialStore` (bounded, resumable).
 10. Historical data is never "live": replay = advisory captain; counterfactual labelled in UI, reports and API notice.
@@ -73,7 +97,13 @@ coverage), deterministic simulation, CPA/TCPA, offline MapLibre + Three.js dashb
 - The JS bundle is about 2 MB. There is a single global session.
 - Full list: LIMITATIONS.md.
 
-## Next (P4, awaiting approval)
+## Next
+1. Saturday 09:00: run `cli info` on the final package, then `cli run <final scenario> --policy ai`. Extend `scenario.parse_scenario` if the schema differs, and add a test.
+2. If the rules document arrives: implement the official score and the submission format **exactly** as specified, and update R16–R18 in RESMI_GEREKSINIM_KONTROLU.md.
+3. Commit is local only. Pushing to the private remote needs user approval.
+4. Collision avoidance is weak (traffic features have low importance). Possible next steps: interaction-aware training and target-intent prediction.
+
+## Older plan (P4, superseded)
 1. Captain stability: tune the decision hysteresis and the side-switch penalty. Re-run the 12-transit evaluation, then a larger batch.
 2. Domain calibration from the empirical measurement, with a sensitivity table.
 3. Adapters for the official map and scenarios on Saturday 09:00, plus a run of the 3 practice scenarios.

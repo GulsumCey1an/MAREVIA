@@ -14,7 +14,7 @@ export interface VesselState {
 }
 export type SimStatus = "idle" | "ready" | "running" | "paused" | "finished";
 export interface SimClockState {
-  t: number; dt_s: number; duration_s: number; speed_factor: number; status: SimStatus; epoch_utc?: string | null;
+  t: number; dt_s: number; duration_s: number; speed_factor: number; status: SimStatus; epoch_utc?: string | null; note?: string | null;
 }
 export interface CpaResult {
   own_id: string; target_id: string; t: number; range_m: number; bearing_deg: number;
@@ -25,7 +25,7 @@ export interface RiskEvent {
   t: number; kind: string; level: RiskLevel; score?: number | null; vessel_id: string; other_id?: string | null; message: string;
 }
 export interface NavigationDecision { t: number; vessel_id: string; action: string; rationale: string; }
-export type SessionMode = "synthetic_sim" | "historical_replay" | "counterfactual";
+export type SessionMode = "synthetic_sim" | "historical_replay" | "counterfactual" | "official_scenario";
 export interface TargetAssessment {
   target_id: string; range_m: number; bearing_deg: number; relative_bearing_deg: number; cpa_m: number; tcpa_s: number;
   predicted_min_dist_m?: number | null; predicted_t_min_s?: number | null; domain_index?: number | null;
@@ -40,7 +40,7 @@ export interface CaptainDecision {
   confidence: number; confidence_factors: Record<string, number>; uncertainties: string[]; warnings: string[];
   advisory_only: boolean; prediction: PredPoint[]; cost?: number | null;
   safety_status?: "clear" | "marginal" | "no_safe_option" | "no_risk" | "unknown"; safety_note?: string | null;
-  best_clearance_index?: number | null; n_options?: number;
+  best_clearance_index?: number | null; selected_clearance_index?: number | null; n_options_hazard_free?: number; n_options?: number;
 }
 /** Predicted path with ASSUMED uncertainty radius: pts = [lat, lon, tau_s, radius_m]. */
 export interface Prediction { id: string; kind: "own" | "target"; level: RiskLevel | null; pts: [number, number, number, number][]; }
@@ -128,3 +128,58 @@ export interface MapLayers {
   dataset_id: string; synthetic: boolean; bounds: number[] | null; layers: Record<string, GeoJSON.FeatureCollection>;
 }
 export interface Health { status: string; version: string; config_version: string; python: string; session: string | null; session_mode?: SessionMode | null; session_map: string | null; }
+
+// ---- official competition package (EGETHON 2026) ----
+export type OfficialPolicy = "ai" | "ai_raw" | "baseline" | "recorded";
+export interface OfficialScenarioSummary {
+  key: string; ok: boolean; error?: string; senaryo_id: string; format_surumu: string; tur?: string | null; adim_sn: number; t0_ts: number;
+  gemi: { length_m: number | null; beam_m: number | null; draft_m: number | null };
+  baslangic: { lat: number; lon: number; sog: number; cog: number };
+  fizik: { rota_degisim_max_derece: number; hiz_degisim_max_kn: number; sog_min_kn: number; sog_max_kn: number };
+  bitis: { cikis_enlemi: number; max_sure_sn: number }; cpa_kontrol: { yaricap_nm: number; kayit_yasi_max_sn: number };
+  n_trafik: number; n_gecmis: number; gercek_iz_var: boolean; n_gemi_trafik: number; path: string; warnings: string[];
+}
+export interface ShieldInfo {
+  n_candidates: number; n_admissible: number; horizon_s: number; override: boolean; reason: string | null;
+  proposal_ground_step: number | null; proposal_margin_m: number | null; selected_margin_m: number | null;
+  selected_ground_step: number | null; best_margin_m: number | null; no_admissible: boolean; pred_path: [number, number][];
+  d_crit_m?: number; d_crit_source?: string; traffic_mode?: string; traffic_warning?: boolean;
+}
+export interface OfficialStep {
+  t: number; ts: number; lat: number; lon: number; cog: number; sog: number; s_m?: number; e_m?: number; axis_dir?: number;
+  n_obs_2nm?: number; min_range_m?: number | null; min_cpa_m?: number | null; tcpa_at_min_cpa_s?: number | null;
+  model_cog?: number; model_sog?: number; limited_cog?: number; limited_sog?: number; phys_limited?: boolean;
+  shield?: ShieldInfo | null; final?: boolean;
+}
+export interface OfficialTarget {
+  id: number; lat: number; lon: number; lat_dr: number; lon_dr: number; sog: number | null; cog: number | null; age_s: number;
+  len: number | null; type: number | null; range_m: number; cpa_m: number; tcpa_s: number; bearing_deg?: number;
+}
+export interface OfficialMetrics {
+  official: { karaya_oturma_adimi: number; note: string };
+  unofficial: Record<string, unknown> & {
+    status: string; duration_s: number; steps: number; physical_violations: Record<string, number>; kapsam_disi_adim: number;
+    min_cpa_m_decision_time: number | null; steps_cpa_lt_0_1nm: number; steps_cpa_lt_0_25nm: number; min_actual_separation_m: number | null;
+    steps_with_contact_proxy: number; mean_abs_e_m: number | null; max_abs_e_m: number | null; mean_abs_dcog_deg: number; mean_abs_dsog_kn: number;
+    latency_ms_mean: number; shield_overrides?: number; shield_override_rate?: number; override_reasons?: Record<string, number>;
+    no_admissible_steps?: number; critical_risk_events?: number; critical_risk_steps?: number; official_score: null; official_score_note: string;
+  };
+}
+export interface OfficialRun {
+  runner_version: string; scenario: OfficialScenarioSummary; policy: OfficialPolicy; status: string;
+  model: { name: string; version: string; algo: string; variant: string } | null; shield: Record<string, unknown> | null;
+  trajectory: OfficialStep[]; frames: { t: number; targets: OfficialTarget[] }[] | null; metrics: OfficialMetrics;
+  latency_ms: { mean: number; p95: number; max: number }; traffic_max_age_used_s: number; axis_length_m: number; duplicates_dropped: number;
+}
+export interface OfficialRunSummary { scenario: string; policy: OfficialPolicy; status: string; metrics: OfficialMetrics; model: OfficialRun["model"]; file: string; }
+export interface OfficialModelInfo {
+  trained: boolean; note?: string;
+  selected?: { name: string; selected_by: string; n_val_passages: number; candidates: string[]; artifact_sha256: string;
+    closed_loop_val: Record<string, number>; feature_importance: Record<string, { feature: string; mae_increase: number }[]> };
+  meta?: Record<string, unknown> & { algo: string; variant: string; n_train: number; n_val: number; n_train_passages: number; n_val_passages: number;
+    val: { course_mae_deg: number; speed_mae_kn: number; course_p90_deg: number; speed_p90_kn: number };
+    val_persistence: { course_mae_deg: number; speed_mae_kn: number }; infer_ms_batch15: number; artifact: string; artifact_sha256: string; seed: number };
+  dataset?: Record<string, unknown> & { rows: number; rows_by_split: Record<string, number>; passages_by_split: Record<string, number>; excluded: Record<string, number>; split_rule: string };
+  closed_loop?: Record<string, Record<string, Record<string, number>>>;
+}
+export interface OfflineReport { ready: boolean; checks: { check: string; ok: boolean; detail: unknown }[]; }

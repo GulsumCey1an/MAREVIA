@@ -1,5 +1,18 @@
 // Turkish beginner-friendly glossary of every screen element, abbreviation, status and metric.
 const SECTIONS: [string, [string, string][]][] = [
+  ["Resmî Senaryolar (yarışma)", [
+    ["RESMİ SENARYO", "Organizasyonun senaryo dosyası çalıştırılır: karar aralığı (adim_sn, 30 s), fizik limitleri, bitiş ve CPA ayarları dosyadan okunur. Tanker resmî ilerletme fonksiyonu (bogaz.py · ilerlet) ile hareket eder. Trafik dosyadaki kayıtlardır ve tepki vermez; her adımda yalnızca o ana kadar gelmiş kayıtlar kullanılır."],
+    ["Eğitilmiş AI", "Rota ve hız kararlarını, resmî geçiş verisinden (kesilmiş geçişler + günlük AIS trafiği) eğitilmiş yerel bir makine öğrenmesi modeli üretir (gradyan artırmalı karar ağaçları / benzeri). Harici yapay zekâ servisi (Claude, ChatGPT vb.) çalışma anında KULLANILMAZ; sistem internetsiz çalışır."],
+    ["Güvenlik kalkanı", "Modelin önerisini değiştirmeden önce denetler: aynı model 300 s ileri yuvarlanır; resmî yasak alana (kara veya DRVAL2 ≤ 10 m) girme veya kapsam dışına çıkma öngörülürse öneriye en yakın uygun seçenek uygulanır ve bu bir 'müdahale' olarak kaydedilir. Trafik için öngörülen ayrım, eğitim AIS verisinden ölçülen kritik mesafeyle karşılaştırılır ve UYARI olarak gösterilir (danışma modu): reaktif olmayan hedeflere karşı zorlayıcı trafik kısıtı validasyonda fayda sağlamadı. Müdahale oranı açıkça raporlanır."],
+    ["Yardımsız temel çizgi", "Model ve trafik farkındalığı olmadan resmî referans ekseni başlangıç hızıyla izlenir. Karşılaştırma için."],
+    ["Kayıtlı iz", "Senaryodaki gerçek geminin kaydı (gercek_iz). Yalnızca değerlendirme içindir; karar verirken asla kullanılmaz ve final senaryolarda bulunmayabilir."],
+    ["Karaya oturma (resmî)", "Resmî yardımcı HaritaKontrol: ardışık iki nokta arasındaki adım çizgisi kara alanına ya da en derin değeri 10 m'yi geçmeyen derinlik alanına değerse 1 adım sayılır. Uç noktalar değil tüm adım çizgisi kontrol edilir."],
+    ["Resmî puan", "Kurallar belgesi bize verilmediği için resmî puan formülü bilinmiyor; puan HESAPLANMAZ. Karaya oturma dışındaki tüm metrikler 'resmî değil' olarak etiketlenir."],
+    ["Risk 1.00", "Sezgisel risk skorunun üst sınırıdır: hedef, kritik mesafenin (emniyet domeni yarıçapının yarısı) içinde demektir. %100 çatışma olasılığı DEĞİLDİR."],
+    ["Doğrusal CPA ↔ Rota-CPA ↔ Plan min. mesafesi", "Doğrusal CPA: iki gemi şimdiki rota/hızını korursa. Rota-CPA: kendi gemi geçiş planını kıvrımlarıyla izlerse. Plan min. mesafesi / kalkan payı: seçilen eylemle ufuk boyunca öngörülen en küçük mesafe. Tanımları farklıdır; birbirinin yerine kullanılamaz. Gerçek ayrım (değerlendirme) ise tam kayıttan sonradan hesaplanır."],
+    ["Güvenli seçenek yok", "Değerlendirilen hiçbir manevra ufuk boyunca kritik sınırın dışında kalmıyor. Sistem en az kötü seçeneği uygular ve bunu açıkça söyler; operatör kararı gerekir."],
+    ["Veri göstergeleri", "Kendi gemi verisi, hedef verisi ve harita kapsamından türetilen göstergeler. Kalibre edilmemiştir; bir olasılık değildir."],
+  ]],
   ["Modlar", [
     ["SENTETİK SİMÜLASYON", "Elle hazırlanmış kontrollü senaryo. Gemiler ve harita gerçek değildir; algoritmaları güvenle denemek için kullanılır."],
     ["TARİHSEL REPLAY", "Resmî AIS kaydı olduğu gibi oynatılır. Hiçbir gemi simüle edilmez. AI kaptan yalnızca DANIŞMANDIR: gerçek gemi bu önerileri hiç almamıştır."],

@@ -99,6 +99,7 @@ class SimClockState(BaseModel):
     speed_factor: float
     status: SimStatus
     epoch_utc: datetime | None = None
+    note: str | None = None  # why the clock is in its state (user pause, finish reason, cannot keep up)
 
 
 class NavAction(str, Enum):
@@ -207,8 +208,10 @@ class CaptainDecision(BaseModel):
     # P3: is any evaluated manoeuvre demonstrably safe? clear | marginal | no_safe_option | no_risk
     safety_status: str = "no_risk"
     safety_note: str | None = None
-    best_clearance_index: float | None = None  # best predicted min domain index over all options without contact/hazard
+    best_clearance_index: float | None = None  # best predicted min domain index over options WITHOUT contact/map hazard (None: no such option)
+    selected_clearance_index: float | None = None  # predicted min domain index of the SELECTED plan (always computed)
     n_options: int = 0
+    n_options_hazard_free: int = 0  # options without predicted contact or map hazard
 
 
 class VizFrame(BaseModel):

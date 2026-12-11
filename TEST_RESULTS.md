@@ -1,5 +1,17 @@
 # TEST_RESULTS (real output only)
 
+## 2026-12-12 — Official compliance upgrade
+| Check | Result |
+|---|---|
+| `scripts\test.ps1` | **120 passed** (0 skipped; 25 in `tests/test_official.py`, model present); tsc and vite build OK; `ALL CHECKS PASSED` |
+| UI E2E (`tools/e2e_ui.py`, external hosts blocked) | **30/30 passed**: includes the default official tab, 3 official scenarios, baseline run through the UI job, decision panel, official ENC banner, player, results table, model evidence, **0 external requests attempted** |
+| Frontend bundle URL audit | Only XML namespaces and error-message links (w3.org, react.dev/errors, maplibre.org, github issue, osm wiki); no fetch targets |
+| Offline AI run | `test_trained_ai_runs_offline_with_network_blocked` passed (socket.connect blocked) |
+| Training (`cli train`) | 6 candidates; open-loop val course MAE 1.53–1.69° (persistence 2.52°), speed 0.335–0.457 kn (0.463); closed-loop val on 59 passages took 971 s; selected `policy_et_delta` |
+| Shield validation (59 val passages) | v2 enforce: override 4.4 %, 37 contact passages, mean abs(e) 70 m, 115 no-admissible steps. v3 advisory: 0 %, 33, 53 m, 0 (selected) |
+| Test split (`cli test`, 56 passages, 993 s) | AI 56/56 completed, 0 grounding, contact steps / passages 225/36, mean abs(e) 48 m. Baseline 410/36, 37 m. Recorded 55/56, 582/27 |
+| Open scenarios (`cli open`) | 12 runs, 0 official grounding. AI min actual separation 38 / 165 / 28 m vs recorded 106 / 137 / 108 m (acik_01/02/03); 0 shield overrides |
+
 ## 2026-12-11 — P3
 | Check | Result |
 |---|---|

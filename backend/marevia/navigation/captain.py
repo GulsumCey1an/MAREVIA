@@ -413,7 +413,12 @@ class Captain:
         # margin is doubled. Emergency is never forced: it is chosen only if its predicted cost is lowest.
         if act_i is not None and best != act_i and not gated:
             margin = c.switch_margin * (2.0 if t - self.active.since < c.min_hold_s else 1.0)
-            if cost[best] > cost[act_i] - margin:
+            # P4 fix: hysteresis must not hold an option that itself predicts imminent contact/critical intrusion
+            act_imminent = False
+            if M:
+                ja = int(smin[act_i].argmin())
+                act_imminent = tmin[act_i][ja] <= c.imminent_s and (smin[act_i][ja] < 0.25 or terms["contact"][act_i] > 0)
+            if cost[best] > cost[act_i] - margin and not act_imminent:
                 best = act_i
         if M:
             jm = int(smin[best].argmin())
@@ -423,19 +428,28 @@ class Captain:
         sel = cands[best]
         # ---- P3: is any evaluated option demonstrably safe? (no contact, no map hazard, no domain intrusion,
         # inside the known corridor). Reported explicitly; never hidden behind the chosen option.
-        safety_status, safety_note, best_clear = "no_risk", None, None
+        safety_status, safety_note, best_clear, sel_idx, n_ok = "no_risk", None, None, None, N
         if M and relevant.any():
             cf = self.dom.critical_fraction
             ok = (terms["contact"] == 0) & (terms["map"] == 0)
-            clear = np.where(ok, smin.min(axis=1), 0.0)
-            best_clear = float(clear.max())
-            sel_clear = float(clear[best])
+            n_ok = int(ok.sum())
+            min_idx = smin.min(axis=1)  # predicted min domain index of every option (same definition everywhere)
+            sel_idx = float(min_idx[best])
+            sel_clear = sel_idx if ok[best] else 0.0
+            # P4 fix: the best index is taken only over hazard-free options; options with predicted contact or
+            # map hazard are EXCLUDED (previously masked as 0.00, which looked like a measured index)
+            best_clear = float(min_idx[ok].max()) if ok.any() else None
             in_corr = terms["unknown_water"][best] == 0
-            if best_clear < cf:
+            if best_clear is None or best_clear < cf:
                 safety_status = "no_safe_option"
-                safety_note = (f"Değerlendirilen {N} seçeneğin hiçbiri emniyetli değil: en iyi ulaşılabilir domen indeksi "
-                               f"{best_clear:.2f} < kritik sınır {cf:.2f} (temas/kara riski olmayan seçenekler arasında). "
-                               "Seçilen manevra yalnızca riski en aza indirir; operatör/kılavuz kaptan kararı gerekir.")
+                if best_clear is None:
+                    safety_note = (f"Değerlendirilen {N} seçeneğin hepsinde ufuk içinde temas veya harita tehlikesi öngörülüyor "
+                                   f"(seçilen planın min domen indeksi {sel_idx:.2f}). ")
+                else:
+                    safety_note = (f"Değerlendirilen {N} seçenekten temas/harita tehlikesi olmayan {n_ok} seçeneğin en iyisinin min domen "
+                                   f"indeksi {best_clear:.2f} < kritik sınır {cf:.2f} (seçilen planın indeksi {sel_idx:.2f}). ")
+                safety_note += ("Seçilen manevra en düşük toplam maliyetli seçenektir (riski en aza indirir, güvenli değildir); "
+                                "operatör/kılavuz kaptan kararı gerekir.")
                 warnings.append("GÜVENLİ SEÇENEK YOK: " + safety_note)
             elif sel_clear >= 1.0 and in_corr:
                 safety_status = "clear"
@@ -459,6 +473,9 @@ class Captain:
             self.clear_since = None
 
         action = _action_label(sel)
+        if action == "keep_course" and any(w.startswith("ACİL DURUM UYARISI") for w in warnings):
+            # P4 fix: never present "keep course" as a normal decision while an emergency is predicted
+            action = "hold_no_better_option"
         if action == "keep_course" and self.last is not None and self.last.action not in ("keep_course", "resume_route", "insufficient_data"):
             action = "resume_route"
         route_course = float(route.pursuit(np.array([own.x]), np.array([own.y]), c.lookahead_L * L + 200)[0][0]) if route is not None else base_course
@@ -500,8 +517,9 @@ class Captain:
         own_f = QUALITY_WEIGHT.get(own.quality, 0.6)
         tgt_f = float(np.mean([QUALITY_WEIGHT.get(tg.quality[j], 0.6) * (0.5 if assessments[j].uncertain else 1.0) for j in rel_idx])) if rel_idx else 1.0
         map_f = 0.75 + 0.25 * map_known_frac if mapview is not None else 0.75
-        factors = {"own_data": round(own_f, 3), "target_data": round(tgt_f, 3), "map": round(map_f, 3),
-                   "prediction_model": 0.85, "environment": 0.9}
+        # P4 fix: only data-derived indicators (the former constant 'prediction_model' 0.85 and 'environment' 0.9
+        # factors made the value look like a calibrated ~52 % probability). NOT a probability, not calibrated.
+        factors = {"own_data": round(own_f, 3), "target_data": round(tgt_f, 3), "map": round(map_f, 3)}
         conf = float(np.prod(list(factors.values())))
         if mapview is None or map_known_frac < 1.0:
             unc.append("Resmi harita/batimetri yok veya kapsam dışı: karaya oturma ve sabit engel riski BİLİNMİYOR")
@@ -531,7 +549,8 @@ class Captain:
             selected_reason=selected_reason, rejected=rejected, confidence=round(conf, 3), confidence_factors=factors,
             uncertainties=unc, warnings=warnings, advisory_only=advisory, prediction=timeline, cost=round(float(cost[best]), 3),
             safety_status=safety_status, safety_note=safety_note,
-            best_clearance_index=None if best_clear is None else round(best_clear, 3), n_options=N)
+            best_clearance_index=None if best_clear is None else round(best_clear, 3),
+            selected_clearance_index=None if sel_idx is None else round(sel_idx, 3), n_options=N, n_options_hazard_free=n_ok)
         self.last = d
         self._assessments = assessments
         self._plan = (X[best], Y[best])

@@ -1,0 +1,81 @@
+import type { OfficialRun } from "../api/types";
+import { fmt, POLICY_TR, REASON_TR } from "../official";
+
+const d180 = (a: number) => ((a + 540) % 360) - 180;
+
+// Deterministic explanation built only from logged backend values of the current step (no LLM, no invented reasoning).
+export function OfficialDecision({ run, step }: { run: OfficialRun; step: number }) {
+  const r = run.trajectory[Math.min(step, run.trajectory.length - 1)];
+  const prev = step > 0 ? run.trajectory[step - 1] : null;
+  const sc = run.scenario;
+  const sh = r.shield;
+  const m = run.metrics;
+  const fr = run.frames?.[Math.min(step, (run.frames?.length ?? 1) - 1)];
+  const close = [...(fr?.targets ?? [])].filter((t) => t.tcpa_s >= 0).sort((a, b) => a.cpa_m - b.cpa_m).slice(0, 3);
+  const prog = r.s_m !== undefined ? Math.min(100, (100 * r.s_m) / run.axis_length_m) : null;
+  return (
+    <div className="panel captain official-dec">
+      <h3>Karar · {POLICY_TR[run.policy][0]} <span className="small dim">adım {step} · t={r.t} s</span></h3>
+      {r.final ? <div className="safety">Senaryo bitti: {run.status === "completed" ? `çıkış enlemine (${sc.bitis.cikis_enlemi}°) ulaşıldı` : `zaman aşımı (${sc.bitis.max_sure_sn} s)`}</div> : (<>
+        {run.model && r.model_cog !== undefined && (
+          <dl className="kv2">
+            <dt title="Eğitilmiş modelin ham çıktısı (limit ve kalkandan önce)">Model önerisi</dt>
+            <dd className="mono">{fmt(r.model_cog, 1)}° · {fmt(r.model_sog, 2)} kn</dd>
+            <dt title={`Adım başına rota ≤ ${sc.fizik.rota_degisim_max_derece}°, hız ≤ ${sc.fizik.hiz_degisim_max_kn} kn, SOG ${sc.fizik.sog_min_kn}–${sc.fizik.sog_max_kn} kn`}>Fizik limitli</dt>
+            <dd className="mono">{fmt(r.limited_cog, 1)}° · {fmt(r.limited_sog, 2)} kn {r.phys_limited ? <span className="tag tag-partial">LİMİT</span> : null}</dd>
+          </dl>)}
+        <div className="action-big">Uygulanan: <b>{fmt(r.cog, 1)}°</b> · <b>{fmt(r.sog, 2)} kn</b>
+          {prev && <span className="small dim"> (Δ {fmt(d180(r.cog - prev.cog), 1)}°, {fmt(r.sog - prev.sog, 2)} kn)</span>}</div>
+        {sh && (<div className={`safety ${sh.override ? "safety-marginal" : sh.no_admissible ? "safety-no_safe_option" : sh.traffic_warning ? "safety-marginal" : "safety-clear"}`}>
+          <b>{sh.override ? "GÜVENLİK KALKANI MÜDAHALE ETTİ" : sh.no_admissible ? "UYGUN SEÇENEK YOK" : sh.reason === "traffic_advisory" ? "MODEL ÖNERİSİ UYGULANDI · TRAFİK UYARISI (danışma)" : "MODEL ÖNERİSİ UYGULANDI"}</b>
+          {sh.reason && <div className="small">{REASON_TR[sh.reason] ?? sh.reason}</div>}
+          <div className="small dim">{sh.n_admissible}/{sh.n_candidates} seçenek uygun · ufuk {sh.horizon_s} s · önerinin en kötü ayrım payı {fmt(sh.proposal_margin_m)} m ·
+            seçilenin {fmt(sh.selected_margin_m)} m · en iyi {fmt(sh.best_margin_m)} m
+            {sh.proposal_ground_step !== null && ` · öneri ${sh.proposal_ground_step + 1}. adımda yasak alana giriyordu`}</div>
+          <div className="small dim">Pay = öngörülen en küçük mesafe − kritik mesafe ({sh.d_crit_m !== undefined ? `${fmt(sh.d_crit_m)} m, ${sh.d_crit_source === "measured_ais" ? "eğitim AIS verisinden ölçüldü: gerçek gemilerin karar adımlarının %2'sinde daha yakın" : sh.d_crit_source === "assumed" ? "VARSAYIM" : sh.d_crit_source}` : "eski çalıştırma: max(150 m, boy) + hedef boyunun yarısı, varsayım"}). Şeritte seyreden hedefler boğaz ekseni boyunca, diğerleri düz çizgide tahmin edilir. Negatif = kritik yaklaşma öngörüsü; resmî tanım değildir.</div>
+        </div>)}
+        {!run.model && <div className="small dim">{POLICY_TR[run.policy][1]}</div>}
+      </>)}
+      <dl className="kv2 small">
+        <dt title="Referans eksen boyunca ilerleme (s) ve eksene yanal uzaklık (e, sancak +)">Konum</dt>
+        <dd>s {fmt((r.s_m ?? 0) / 1000, 2)} km {prog !== null && `(${fmt(prog)}%)`} · e {fmt(r.e_m)} m</dd>
+        <dt title="Senaryonun CPA yarıçapı içinde, yaşı sınırı aşmayan gözlemler">Gözlenen trafik</dt><dd>{fmt(r.n_obs_2nm)} gemi · en yakın {fmt(r.min_range_m)} m</dd>
+        <dt title="Uygulanan eylemle doğrusal CPA (TCPA ≥ 0). Rota boyunca CPA ve kalkan payından farklıdır.">min CPA</dt><dd>{fmt(r.min_cpa_m)} m @ {fmt(r.tcpa_at_min_cpa_s)} s</dd>
+      </dl>
+      {close.length > 0 && <table className="tbl small"><thead><tr><th>Hedef</th><th>Mesafe</th><th>CPA</th><th>TCPA</th><th title="Son kaydın yaşı">Yaş</th></tr></thead>
+        <tbody>{close.map((t) => <tr key={t.id}><td>İz {t.id}</td><td>{fmt(t.range_m)}</td><td>{fmt(t.cpa_m)}</td><td>{fmt(t.tcpa_s)}</td><td>{fmt(t.age_s)} s</td></tr>)}</tbody></table>}
+      <details><summary className="small">Senaryo özeti (tüm adımlar)</summary>
+        <dl className="kv2 small">
+          <dt title="Resmî yardımcı HaritaKontrol.karaya_oturma_adimi">Karaya oturma (resmî)</dt><dd>{m.official.karaya_oturma_adimi}</dd>
+          <dt>Fiziksel ihlal</dt><dd>{Object.values(m.unofficial.physical_violations).reduce((a, b) => a + b, 0)}</dd>
+          <dt>Kapsam dışı adım</dt><dd>{m.unofficial.kapsam_disi_adim}</dd>
+          <dt>CPA &lt; 0.1 nm adım</dt><dd>{m.unofficial.steps_cpa_lt_0_1nm}</dd>
+          {m.unofficial.shield_overrides !== undefined && <><dt>Kalkan müdahalesi</dt><dd>{m.unofficial.shield_overrides} ({fmt(100 * (m.unofficial.shield_override_rate ?? 0), 1)}%)</dd>
+            <dt>Uygun seçenek yok</dt><dd>{m.unofficial.no_admissible_steps} adım</dd>
+            <dt title="Seçilen eylem için öngörülen payın negatif olduğu ardışık adım grupları">Kritik risk olayı</dt><dd>{m.unofficial.critical_risk_events} olay · {m.unofficial.critical_risk_steps} adım</dd></>}
+          <dt>Çıkarım süresi</dt><dd>ort. {fmt(run.latency_ms.mean, 1)} ms · p95 {fmt(run.latency_ms.p95, 1)} ms</dd>
+          <dt>Resmî puan</dt><dd className="dim">{m.unofficial.official_score_note}</dd>
+        </dl></details>
+      {run.model && <div className="small dim">Model {run.model.name} ({run.model.algo}, {run.model.variant}) · yerel, çevrimdışı · harici yapay zekâ servisi kullanılmaz.</div>}
+    </div>
+  );
+}
+
+export function OfficialPlayer({ run, step, setStep, playing, setPlaying, speed, setSpeed, pause }: {
+  run: OfficialRun; step: number; setStep: (n: number) => void; playing: boolean; setPlaying: (b: boolean) => void;
+  speed: number; setSpeed: (n: number) => void; pause: string;
+}) {
+  const n = run.trajectory.length;
+  return (
+    <div className="simctl official-player">
+      <button onClick={() => setStep(0)} title="Başa dön">⏮</button>
+      <button onClick={() => setStep(Math.max(0, step - 1))} title="Bir adım geri">◀</button>
+      <button className="primary" onClick={() => setPlaying(!playing)} disabled={step >= n - 1 && !playing}>{playing ? "❚❚" : "▶"}</button>
+      <button onClick={() => setStep(Math.min(n - 1, step + 1))} title="Bir adım ileri">▶|</button>
+      <input type="range" min={0} max={n - 1} value={step} onChange={(e) => setStep(+e.target.value)} style={{ flex: 1 }} />
+      <span className="mono small">{step}/{n - 1} · t={run.trajectory[step]?.t ?? 0} s</span>
+      <div className="seg">{[1, 5, 10, 30].map((s) => <button key={s} className={speed === s ? "on" : ""} onClick={() => setSpeed(s)} title="Oynatma hızı (simülasyon saniyesi / gerçek saniye)">{s}×</button>)}</div>
+      <span className={`tag ${playing ? "tag-complete" : "tag-partial"}`} title="Oynatma durumu ve duraklama nedeni">{playing ? `OYNATILIYOR ${speed}×` : pause}</span>
+    </div>
+  );
+}

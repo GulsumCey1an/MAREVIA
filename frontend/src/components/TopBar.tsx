@@ -11,11 +11,12 @@ export const MODE_LABEL: Record<string, [string, string]> = {
   synthetic_sim: ["SENTETİK SİMÜLASYON", "Kontrollü sentetik senaryo: gemiler ve harita gerçek değildir"],
   historical_replay: ["TARİHSEL REPLAY", "Kayıtlı AIS izleri olduğu gibi oynatılıyor — canlı trafik değildir; AI yalnızca danışman"],
   counterfactual: ["KARŞI-OLGUSAL", "Kendi tanker simüle; diğer gemiler kayıttaki gibi hareket eder ve tepki vermez"],
+  official_scenario: ["RESMİ SENARYO", "Resmî yarışma senaryosu: 30 s adımlar, resmî ilerletme fonksiyonu ve resmî harita; trafik dosyadaki kayıtlardır (tepkisiz)"],
 };
 
-export function TopBar({ health, healthErr, frame, origins, info, ui, setUi, onHelp }: {
+export function TopBar({ health, healthErr, frame, origins, info, ui, setUi, onHelp, extra }: {
   health: Health | null; healthErr: string | null; frame: VizFrame | null; origins: Set<DataOrigin>; info?: SessionInfo | null;
-  ui: UiMode; setUi: (u: UiMode) => void; onHelp: () => void;
+  ui: UiMode; setUi: (u: UiMode) => void; onHelp: () => void; extra?: [string, string] | null;
 }) {
   const mode = info?.mode ?? frame?.mode;
   const ml = mode ? MODE_LABEL[mode] : null;
@@ -33,6 +34,7 @@ export function TopBar({ health, healthErr, frame, origins, info, ui, setUi, onH
         {info && <span className="badge neutral" title={`Oturum: ${info.session_id}`}>{info.title}{date && !info.title.includes(date) ? ` · ${date}` : ""}</span>}
         {info && info.mode !== "historical_replay" && <span className={`badge ${info.ai_enabled ? "ai-on" : "neutral"}`}
           title={info.ai_enabled ? "AI kaptan kendi tankeri yönetiyor" : "Yardımsız temel çizgi: tanker rotayı manevrasız izler"}>AI {info.ai_enabled ? "KONTROLDE" : "KAPALI"}</span>}
+        {extra && <span className="badge ai-on" title={extra[1]}>{extra[0]}</span>}
         <span className="badge neutral" title="Yarışma simülasyonu / karar destek prototipi">Sertifikalı seyir sistemi değildir</span>
       </div>
       <div className="status">

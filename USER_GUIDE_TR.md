@@ -2,6 +2,26 @@
 
 > Yarışma prototipidir. **Sertifikalı bir seyir sistemi değildir.** Tarihsel AIS kayıtları **canlı trafik değildir.**
 
+## 0. Resmî Senaryolar (yarışma) — önce burası
+1. Varsayılan sekme **Resmî Senaryolar**'dır. Paketteki senaryolar listelenir. Yeni bir senaryo için **+ Senaryo JSON yükle**
+   kullanılır; mevcut dosyaların üzerine yazılmaz.
+2. Bir politika seçin:
+   - **Eğitilmiş AI + güvenlik kalkanı**
+   - **Eğitilmiş AI (kalkansız)**
+   - **Yardımsız temel çizgi** (eksen takibi)
+   - **Kayıtlı iz** (yalnızca karşılaştırma içindir)
+
+   Ardından **Senaryoyu çalıştır**'a basın. AI koşusu ~45–60 s sürer.
+3. Sonuç tablosundaki bir satıra tıklayın. Oynatıcı açılır: ⏮ ◀ ▶ ▶| ile adım adım ilerlenir, 1/5/10/30× hız seçilir.
+   Duraklama nedeni her zaman yazılır.
+4. Sağ panel her adım için şunları gösterir:
+   - **Model önerisi → fiziksel limit → uygulanan eylem**
+   - Kalkan durumu ve gerekçesi
+   - "TRAFİK UYARISI (danışma)": trafik için yalnızca uyarıdır; eylemi değiştirmez
+   - Gözlenen trafik
+5. Resmî olan tek metrik **karaya oturma**dır (resmî yardımcı). Resmî puan hesaplanmaz: kurallar belgesi verilmedi.
+   Ayrıntı: JURI_REHBERI_TR.md, DENEY_SONUCLARI.md.
+
 ## 1. Kurulum ve başlatma (Windows)
 
 Tüm komutlar **PowerShell** penceresinde, proje kök klasöründe çalıştırılır:

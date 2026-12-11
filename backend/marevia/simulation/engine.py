@@ -157,6 +157,7 @@ class Session:
             sp = self.spec
             self.t = 0.0
             self.status = SimStatus.ready
+            self.status_note = None
             self.captain.reset()
             self.own_state: ShipState | None = sp.own.init if sp.own.simulated else None
             self.decisions: list[NavigationDecision] = []
@@ -332,6 +333,7 @@ class Session:
     def _finish(self, why: str = "duration reached") -> None:
         if self.status != SimStatus.finished:
             self.status = SimStatus.finished
+            self.status_note = "BİTTİ: " + self.FINISH_TR.get(why, why)
             self._log({"event": "finished", "reason": why, "metrics": self.metrics.summary()})
 
     def _audit_decision(self, d: CaptainDecision) -> None:
@@ -401,6 +403,7 @@ class Session:
             if self.status in (SimStatus.ready, SimStatus.paused):
                 self.status = SimStatus.running
                 self._wall_anchor, self._sim_anchor = time.monotonic(), self.t
+                self.status_note = None
                 self._log({"event": "play", "speed_factor": self.speed_factor})
 
     def pause(self) -> None:
@@ -408,6 +411,7 @@ class Session:
             self.advance()
             if self.status == SimStatus.running:
                 self.status = SimStatus.paused
+                self.status_note = "DURAKLATILDI: kullanıcı"
                 self._log({"event": "pause"})
 
     def advance(self) -> None:
@@ -417,13 +421,24 @@ class Session:
             target = self._sim_anchor + (time.monotonic() - self._wall_anchor) * self.speed_factor
             n = int((target - self.t) / self.spec.dt_s + 1e-9)
             if n > 0:
-                self.step(min(n, 600))
-                if self.status == SimStatus.running and n > 600:  # cannot keep up: re-anchor, never skip physics
+                # P4 fix: bounded work per request (a frame poll used to compute up to 600 steps synchronously,
+                # which froze the UI and looked like an unexplained pause). Lag is reported, physics never skipped.
+                cap = self.MAX_STEPS_PER_ADVANCE
+                self.step(min(n, cap))
+                if self.status == SimStatus.running and n > cap:
                     self._wall_anchor, self._sim_anchor = time.monotonic(), self.t
+                    self.status_note = (f"HIZ SINIRLI: hesaplama istenen {self.speed_factor:g}× hızı yakalayamıyor; "
+                                        "simülasyon daha yavaş ilerliyor (adım atlanmaz)")
+                elif self.status == SimStatus.running:
+                    self.status_note = None
+
+    MAX_STEPS_PER_ADVANCE = 120
+    FINISH_TR = {"duration reached": "süre doldu", "route completed": "rota tamamlandı (çıkışa ulaşıldı)",
+                 "own ship has no data": "kendi geminin kaydı bitti (veri penceresi dışı)"}
 
     def clock(self) -> SimClockState:
         return SimClockState(t=self.t, dt_s=self.spec.dt_s, duration_s=self.spec.duration_s, speed_factor=self.speed_factor,
-                             status=self.status, epoch_utc=self.spec.epoch_utc)
+                             status=self.status, epoch_utc=self.spec.epoch_utc, note=getattr(self, "status_note", None))
 
     # ---------------- frame ----------------
     def frame(self) -> VizFrame:

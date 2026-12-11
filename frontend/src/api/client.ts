@@ -1,7 +1,7 @@
 import type {
   Anomalies, BasemapValidation, DemoStep, LocalLand, VersionInfo,
   AuditItem, Comparison, DatasetInfo, Health, Heatmap, Job, MapLayers, OfficialDataset, OfficialDay, ScenarioEntry, SchemaReport,
-  SessionInfo, SimClockState, TankerRow, TimelinePoint, ValidationReport, VizFrame, WhatIf,
+  SessionInfo, SimClockState, OfficialScenarioSummary, OfficialRun, OfficialRunSummary, OfficialModelInfo, OfflineReport, OfficialPolicy, TankerRow, TimelinePoint, ValidationReport, VizFrame, WhatIf,
 } from "./types";
 
 export class ApiError extends Error {
@@ -27,6 +27,15 @@ const enc = encodeURIComponent;
 const post = <T>(path: string, body: unknown = {}) => req<T>(path, { method: "POST", body: JSON.stringify(body) });
 
 export const api = {
+  offScenarios: () => req<OfficialScenarioSummary[]>("/api/officialpkg/scenarios"),
+  offMapLayers: () => req<MapLayers>("/api/officialpkg/maplayers"),
+  offAxis: () => req<GeoJSON.Feature>("/api/officialpkg/axis"),
+  offRun: (scenario: string, policy: OfficialPolicy) => post<Job<unknown>>("/api/officialpkg/run", { scenario, policy }),
+  offGetRun: (scenario: string, policy: OfficialPolicy) => req<OfficialRun>(`/api/officialpkg/run?scenario=${enc(scenario)}&policy=${enc(policy)}`),
+  offRuns: () => req<OfficialRunSummary[]>("/api/officialpkg/runs"),
+  offModel: () => req<OfficialModelInfo>("/api/officialpkg/model"),
+  offOffline: () => req<OfflineReport>("/api/officialpkg/offline"),
+  offUpload: (file: File) => { const fd = new FormData(); fd.append("file", file); return req<OfficialScenarioSummary>("/api/officialpkg/scenarios/upload", { method: "POST", body: fd }); },
   health: () => req<Health>("/api/health"),
   datasets: () => req<DatasetInfo[]>("/api/datasets"),
   schema: (ds: string, file: string) => req<SchemaReport>(`/api/datasets/${enc(ds)}/schema?file=${enc(file)}`),

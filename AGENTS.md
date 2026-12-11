@@ -12,7 +12,14 @@ Competition: EGETHON 2026. Final vessel + scenarios Saturday 09:00, submission 1
 - Safety-critical math (CPA/TCPA, geodesy, map checks, dynamics) must be deterministic and unit-tested.
 - No fabricated metrics, results or test passes. UI shows only computed values; unimplemented features say so.
 - Internet access is allowed (decision of 2026-12-10). Offline operation is optional, but the demo must not depend on a single online service.
-- No LLM APIs / paid services. No model training before official data.
+- No LLM APIs / paid services. Runtime is AIR-GAPPED: no remote tiles, fonts, CDNs, telemetry or inference.
+  Claude/LLMs are development assistants only, never runtime decision makers.
+- Official package `paket_v1_kalan` lives in `data/official/v1_kalan/` (extracted, never modified). Its `kod/bogaz.py`
+  (`ilerlet`, `Eksen`) and `kod/harita_kontrol.py` (`HaritaKontrol`) are imported UNMODIFIED; the grounding metric is the
+  official helper exactly. The rules document (scoring, CPA definition, submission schema) was NOT supplied: never invent it.
+- Course/speed decisions in official scenarios come from the trained model (`marevia/official/`); the safety shield may
+  only constrain/replace a proposal with logged reason. Never use `gercek_iz` or future traffic as decision input;
+  never train on the open scenario passages or passages overlapping their windows.
 - Official AIS (v1.0, nested daily JSON) is ingested only through `data/official_ais.py` (bounded, resumable, disk check).
   Never load whole daily files into an LLM context or print raw records; use compact aggregates.
 - Historical AIS is never presented as live. Replay = advisory captain only; counterfactual = simulated own ship,
@@ -24,6 +31,9 @@ Competition: EGETHON 2026. Final vessel + scenarios Saturday 09:00, submission 1
 - OSM basemap = display + land contact only. Depth/shoal stays UNKNOWN until an official chart arrives; never present OSM as a nautical chart.
 - Reactive targets are an ASSUMPTION (sensitivity only, off by default); always label them so.
 - Never assume the v1.1/final schema: `data/discovery.py` must report compatibility; ingest refuses `needs_adapter`.
+
+- Official ML: `python -m marevia.official.cli {info,dataset,train,test,run,open,export}` (from backend/). Artifacts in
+  `data/derived/official_ml/` (not committed). Retrain + re-run closed-loop validation after any feature change.
 
 ## Conventions
 - Units: knots, degrees true, metres, UTC; sim time = seconds since scenario epoch.

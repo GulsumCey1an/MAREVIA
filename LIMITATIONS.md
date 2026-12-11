@@ -34,3 +34,18 @@ This is a competition prototype and **not a certified navigation system**. Histo
 - The JS bundle is about 2 MB (three.js and maplibre) and has no code splitting.
 - There is a single global simulation session in the server (one operator at a time).
 - E2E tests need Chrome and Playwright (`backend/requirements-dev.txt`).
+
+## Official scenarios (paket_v1_kalan) — added 2026-12-12
+- **The rules document (task, CPA/TCPA definition, submission format, scoring) was NOT supplied.**
+  - No official score is computed (`official_score = None`).
+  - The export format is PROVISIONAL.
+  - All metrics except grounding are unofficial.
+- The official ENC map (1:22,000) now covers the strait corridor. Outside its coverage the status is `kapsam_disi`, which is unknown and never safe.
+  - The map has no bridge clearance.
+- The trained policy imitates recorded AIS behaviour, including its noise. Traffic features have weak influence: collision avoidance is not learned well.
+- The safety shield enforces grounding and coverage only, in **advisory traffic mode** (chosen on validation).
+  - Predicted separation below the measured d_crit (79.6 m, train-split 2nd percentile) is a logged WARNING, not a hard constraint.
+  - Targets are **non-reactive** (lane-following or straight-line prediction).
+- "Contact proxy" (centre distance < L/2 + Lt/2) is crude. Recorded real tracks trigger it too, because of AIS antenna offset and noise.
+- Own-ship motion is the official kinematic `ilerlet`. There is no current, wind, squat or bank effect.
+- The recorded track (`gercek_iz`) may have gaps larger than 90 s (acik_03: 140 s). These are bridged linearly and flagged.

@@ -84,6 +84,7 @@ class Jobs:
 
 def register_p2(app: FastAPI, s: Settings, reg: Registry, state: dict, load_map, ds_or_404) -> None:
     jobs = Jobs()
+    state["jobs"] = jobs
     stores: dict[str, tuple[OfficialStore, OfficialAnalytics]] = {}
 
     def official(dataset_id: str) -> tuple[OfficialStore, OfficialAnalytics]:

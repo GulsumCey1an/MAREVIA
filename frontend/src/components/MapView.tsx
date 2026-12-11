@@ -12,21 +12,16 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
 setWorkerUrl(workerUrl);
 
-// Offline-first style: no glyphs, no sprites. The geographic basemap (OSM coastline, bundled in the backend) is
-// drawn as vector layers; labels are HTML markers. An optional ONLINE OSM raster can be toggled for visual context.
-// Neither is a navigational chart: depth stays UNKNOWN.
+// Air-gapped style: no remote tiles, glyphs, sprites or fonts. The illustrative basemap (OSM coastline, bundled in
+// the backend) and the OFFICIAL ENC competition map (when an official scenario is shown) are local vector layers.
+// Only the official map is used for grounding checks.
 const STYLE: StyleSpecification = {
   version: 8,
-  sources: {
-    osm: { type: "raster", tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], tileSize: 256, maxzoom: 18 },
-  },
-  layers: [
-    { id: "bg", type: "background", paint: { "background-color": "#06090d" } },
-    { id: "osm", type: "raster", source: "osm", layout: { visibility: "none" }, paint: { "raster-opacity": 0.5, "raster-saturation": -0.8, "raster-brightness-max": 0.55 } },
-  ],
+  sources: {},
+  layers: [{ id: "bg", type: "background", paint: { "background-color": "#06090d" } }],
 };
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
-const MAP_LAYERS = ["coverage", "depth", "land", "tss_lane", "tss_separation", "bridge", "obstacle"] as const;
+const MAP_LAYERS = ["coverage", "depth", "shallow", "land", "tss_lane", "tss_separation", "bridge", "obstacle"] as const;
 const VECTOR_MIN = 6;
 const LEVELS: RiskLevel[] = ["critical", "high", "medium", "low", "none", "unknown"];
 const RANK: Record<string, number> = { critical: 5, high: 4, medium: 3, low: 2, unknown: 1, none: 0 };
@@ -120,12 +115,15 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
       m.addLayer({ id: "coverage-line", type: "line", source: "map-coverage", paint: { "line-color": "#41607e", "line-dasharray": [3, 3], "line-width": 1 } });
       m.addLayer({ id: "depth-fill", type: "fill", source: "map-depth", paint: {
         "fill-color": ["interpolate", ["linear"], ["coalesce", ["get", "depth_m"], 0], 0, "#2a6f8f", 10, "#18506e", 30, "#0f3552", 60, "#0b2740"] } });
+      m.addLayer({ id: "shallow-fill", type: "fill", source: "map-shallow", paint: { "fill-color": "#c0703a", "fill-opacity": 0.28 } });
+      m.addLayer({ id: "shallow-line", type: "line", source: "map-shallow", paint: { "line-color": "#e08a4a", "line-width": 0.8, "line-opacity": 0.7 } });
       m.addLayer({ id: "land-fill", type: "fill", source: "map-land", paint: { "fill-color": "#1e2520" } });
       m.addLayer({ id: "land-line", type: "line", source: "map-land", paint: { "line-color": "#5b6b58", "line-width": 1 } });
       m.addLayer({ id: "tss-fill", type: "fill", source: "map-tss_lane", paint: { "fill-color": "#7d6bd6", "fill-opacity": 0.08 } });
       m.addLayer({ id: "tss-line", type: "line", source: "map-tss_lane", paint: { "line-color": "#9b8cf0", "line-width": 1, "line-dasharray": [6, 4] } });
       m.addLayer({ id: "sep-fill", type: "fill", source: "map-tss_separation", paint: { "fill-color": "#c25bd6", "fill-opacity": 0.35 } });
-      m.addLayer({ id: "bridge-fill", type: "fill", source: "map-bridge", paint: { "fill-color": "#ffb547", "fill-opacity": 0.55 } });
+      m.addLayer({ id: "bridge-fill", type: "fill", source: "map-bridge", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#ffb547", "fill-opacity": 0.55 } });
+      m.addLayer({ id: "bridge-line", type: "line", source: "map-bridge", filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": "#ffb547", "line-width": 3, "line-opacity": 0.85 } });
       m.addLayer({ id: "obstacle-fill", type: "fill", source: "map-obstacle", paint: { "fill-color": "#ff4d5e", "fill-opacity": 0.8 } });
       m.addLayer({ id: "heat", type: "circle", source: "heat", paint: {
         "circle-radius": ["interpolate", ["exponential", 2], ["zoom"], 10, 2, 13, 12, 15, 45],
@@ -136,7 +134,9 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
       m.addLayer({ id: "route", type: "line", source: "route", filter: ["==", ["get", "kind"], "route"], paint: { "line-color": "#9b8cf0", "line-width": 2, "line-opacity": 0.7, "line-dasharray": [4, 2] } });
       m.addLayer({ id: "whatif", type: "line", source: "whatif", paint: {
         "line-color": ["case", ["get", "base"], "#c7d3de", "#ffb547"], "line-width": 2, "line-dasharray": [1.5, 1.5] } });
-      m.addLayer({ id: "tracks", type: "line", source: "tracks", paint: { "line-color": "#6fb7ff", "line-opacity": 0.55, "line-width": 1.2 } });
+      m.addLayer({ id: "tracks", type: "line", source: "tracks", paint: {
+        "line-color": ["match", ["get", "kind"], "done", "#3dd6d0", "pred", "#ffb547", "#6fb7ff"],
+        "line-opacity": ["match", ["get", "kind"], "planned", 0.35, 0.9], "line-width": ["match", ["get", "kind"], "done", 2.4, "pred", 2, 1.2] } });
       m.addLayer({ id: "pred-unc", type: "fill", source: "pred-unc", paint: { "fill-color": ["get", "color"], "fill-opacity": 0.07 } });
       m.addLayer({ id: "pred-unc-line", type: "line", source: "pred-unc", paint: { "line-color": ["get", "color"], "line-opacity": 0.25, "line-width": 0.8 } });
       m.addLayer({ id: "pred-line", type: "line", source: "pred-line", paint: { "line-color": ["get", "color"], "line-width": 1.6, "line-opacity": 0.85, "line-dasharray": [1, 1.5] } });
@@ -216,7 +216,6 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
     const coast = vis.coast && !layers?.synthetic; // never draw real coastline under a SYNTHETIC map
     set(["bm-water", "bm-land", "bm-coast"], coast);
     set(["bm-bridge", "bm-mark"], vis.marks && !layers?.synthetic);
-    set(["osm"], vis.online && !layers?.synthetic);
     set(["route"], vis.route);
     set(["corridor", "corridor-line"], vis.corridor);
     set(["pred-line", "pred-unc", "pred-unc-line"], vis.predictions);
@@ -349,6 +348,8 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
       {layers?.synthetic && <div className="map-banner">SENTETİK HARİTA · gerçek coğrafya değildir (gerçek kıyı çizgisi gizlendi)</div>}
       {!layers && <div className="map-banner muted" title="OSM kıyı çizgisi yalnızca kara temasını gösterir; derinlik, sığlık ve iskele/engel verisi yoktur">
         {bmState === "ok" ? "Görsel kıyı altlığı (OSM) · resmî seyir haritası değil · derinlik BİLİNMİYOR" : bmState === "missing" ? "Kıyı altlığı yok · karaya oturma riski BİLİNMİYOR" : "Kıyı altlığı yükleniyor…"}</div>}
+      {layers?.dataset_id === "official_enc" && <div className="map-banner muted" title="Resmî yarışma haritası (ENC tabanlı simülasyon haritası, 1:22.000). Karaya oturma metriği bu haritayla resmî yardımcı (HaritaKontrol) üzerinden hesaplanır. OSM kıyı çizgisi kapsam dışında yalnızca görsel bağlamdır.">
+        RESMİ ENC HARİTASI 1:22.000 · <span style={{ color: "#e08a4a" }}>turuncu</span> = resmî karaya oturma alanı (kara / DRVAL2 ≤ 10 m) · mor = trafik ayırım · kesikli = kapsam sınırı · OSM yalnız görsel</div>}
       {frame?.notice && <div className={`notice-banner mode-${frame.mode}`}>{frame.notice}</div>}
       <div className="mapctl">
         <div className="mapctl-btns">
@@ -364,7 +365,6 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
             {T("coast", "Kıyı çizgisi / kara", "OpenStreetMap kıyı çizgisi (çevrimdışı paket). Görsel amaçlı; derinlik içermez.")}
             {T("labels", "Yer adları", "OSM yer adları (yakınlaştıkça mahalle adları görünür)")}
             {T("marks", "Köprü ve deniz işaretleri", "OSM köprüleri (turuncu) ve fener/şamandıra noktaları")}
-            {T("online", "Çevrimiçi OSM karoları", "İnternet gerektirir; yalnızca görsel bağlam")}
             <b className="lbl">SEYİR</b>
             {T("route", "Rota / geçiş planı", "Gerçek veride kayıtlı iz geçiş planı olarak kullanılır")}
             {T("corridor", "Emniyet koridoru", "Kayıtlı geçişin ±200 m çevresi. Dışı haritasız ve BİLİNMİYOR; içi de sertifikalı güvenli değildir")}

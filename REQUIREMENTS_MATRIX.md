@@ -43,3 +43,5 @@ Evidence: tests are in `backend/tests/`. E2E refers to `backend/tools/e2e_ui.py`
 | Raw data immutability and provenance | `data/official/**` is never written; sha256 manifests | Met |
 | Performance | Replay step ~12.7 ms per simulated second with 237 targets; frame 34 ms; RSS ~238 MB | Met for the demo |
 | Presentation (≤12 slides, 7–10 min) | JURY_DEMO_TR.md flow | Slides pending (P4) |
+
+> Official EGETHON package requirements (paket_v1_kalan) are traced separately in **RESMI_GEREKSINIM_KONTROLU.md** (2026-12-12).

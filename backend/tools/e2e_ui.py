@@ -47,11 +47,32 @@ def main() -> int:
         pg.wait_for_selector("text=Görsel kıyı altlığı (OSM)", timeout=20000)
         check("offline OSM basemap rendered", True)
         check("default jury mode", pg.locator(".status .seg button.on").inner_text() == "Jüri")
+        check("default tab is Resmî Senaryolar", pg.locator(".tabs button.on").inner_text() == "Resmî Senaryolar")
         # help
         pg.click("text=? Yardım")
         check("help modal explains CPA", pg.locator(".modal >> text=En yakın geçiş mesafesi").count() > 0)
+        check("help modal has official-scenario section", pg.locator(".modal >> text=Resmî Senaryolar (yarışma)").count() > 0)
         pg.click("text=Kapat ✕")
+        # official scenarios: list, run baseline (fast, deterministic), open in player
+        pg.wait_for_selector(".sc-list .sc-item", timeout=20000)
+        n_sc = pg.locator(".sc-list .sc-item").count()
+        check("official scenario list loaded", n_sc >= 3, f"{n_sc} scenarios")
+        pg.locator(".sc-list .sc-item").first.click()
+        pg.locator(".seg.col button", has_text="temel çizgi").first.click()
+        pg.click("text=Senaryoyu çalıştır")
+        pg.wait_for_selector(".official-dec", timeout=180000)
+        check("official run opens decision panel", True, pg.locator(".official-dec h3").inner_text())
+        pg.wait_for_selector("text=RESMİ ENC HARİTASI", timeout=60000)  # ~9 MB official layers load after the run opens
+        check("official ENC map banner shown", True)
+        check("official player present", pg.locator(".official-player").count() == 1)
+        pg.wait_for_selector(".panel.official table.tbl tbody tr", timeout=30000)
+        check("results table lists the run", pg.locator(".panel.official table.tbl tbody tr").count() >= 1)
+        ev = pg.locator(".panel.official details.evidence")
+        ev.locator("summary").click()
+        check("model evidence panel shows backend status", len(ev.inner_text()) > 40, ev.inner_text()[:80].replace("\n", " "))
+        pg.screenshot(path=str(OUT / "ui_official.png"))
         # jury demo step 1 (synthetic)
+        pg.click(".tabs >> text=Jüri demosu")
         pg.wait_for_selector(".demo-step button", timeout=15000)
         n_steps = pg.locator(".demo-step").count()
         check("jury demo plan has steps", n_steps >= 2, f"{n_steps} steps")
@@ -106,8 +127,8 @@ def main() -> int:
         pg.screenshot(path=str(OUT / "ui_versions.png"))
         check("no uncaught page errors", not errors, "; ".join(errors[:3]))
         b.close()
-    check("external requests were attempted only for optional layers", all("tile.openstreetmap.org" in u for u in external),
-          f"{len(external)} blocked")
+    check("no external network requests attempted (air-gapped UI)", not external,
+          f"{len(external)} blocked: {external[:3]}")
     (OUT / "e2e_ui_results.json").write_text(json.dumps(results, indent=1, ensure_ascii=False), encoding="utf-8")
     failed = [r for r in results if not r["ok"]]
     print(f"{len(results) - len(failed)}/{len(results)} UI checks passed")

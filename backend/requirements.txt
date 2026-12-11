@@ -12,4 +12,9 @@ orjson==3.11.7
 python-multipart==0.0.20
 anyio==4.9.0
 httpx==0.28.1
+# Official-scenario ML + geodesy (official package helpers use pyproj)
+scikit-learn==1.6.1
+scipy==1.15.2
+joblib==1.4.2
+pyproj==3.7.2
 pytest==8.3.5

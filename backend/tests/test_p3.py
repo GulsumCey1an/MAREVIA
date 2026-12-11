@@ -100,8 +100,13 @@ def test_no_safe_option_is_reported():
     d = cap.decide(OwnKin(0, 0, 0, 0, 5.0), tg(rows), 0.0, route, None, 0.0, 10.0)
     assert d.safety_status == "no_safe_option"
     assert any("GÜVENLİ SEÇENEK YOK" in w for w in d.warnings)
-    assert d.best_clearance_index is not None and d.best_clearance_index < cap.dom.critical_fraction
+    # best index is taken only over hazard-free options (None = every option predicts contact/map hazard)
+    assert d.best_clearance_index is None or d.best_clearance_index < cap.dom.critical_fraction
+    assert d.selected_clearance_index is not None and d.n_options_hazard_free <= d.n_options
+    if d.best_clearance_index is None:
+        assert d.n_options_hazard_free == 0
     assert d.n_options >= 10 and len(d.rejected) > 0
+    assert d.action != "keep_course"  # never a plain 'keep course' while an emergency is predicted
 
 
 def test_multiple_threats_all_assessed_and_missing_data_flagged():

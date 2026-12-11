@@ -32,6 +32,27 @@ Evaluation tools, run from `backend/`:
 
 `setup.ps1` stops MAREVIA's own dev servers (node/python on ports 5173/8000) before `npm ci`, so Windows file locks do not break the install. If `npm ci` still fails, it removes `node_modules` and retries once.
 
+## Official scenarios and trained AI captain (EGETHON 2026)
+The official package goes in `data/official/v1_kalan/` (extracted, never modified). Its `kod/bogaz.py` and `kod/harita_kontrol.py` are imported unchanged.
+**The rules document (scoring, submission schema, CPA definition) was not supplied**, so the system computes no official score and the export format is provisional.
+```powershell
+cd backend
+..\.venv\Scripts\python -m marevia.official.cli info        # package fingerprint + statistics
+..\.venv\Scripts\python -m marevia.official.cli dataset     # leakage-safe dataset (about 45 s)
+..\.venv\Scripts\python -m marevia.official.cli train       # 6 candidates + closed-loop validation + shield calibration (about 20 min)
+..\.venv\Scripts\python -m marevia.official.cli test        # held-out test split (about 17 min)
+..\.venv\Scripts\python -m marevia.official.cli open        # 3 open scenarios x recorded/baseline/ai_raw/ai
+..\.venv\Scripts\python -m marevia.official.cli run <scenario.json> --policy ai
+..\.venv\Scripts\python -m marevia.official.cli export <scenario.json> <out.csv> --policy ai   # PROVISIONAL format
+```
+The UI tab is **Resmî Senaryolar**, the default tab. Further documentation:
+- MODEL_CARD.md
+- DENEY_SONUCLARI.md
+- RESMI_GEREKSINIM_KONTROLU.md
+- OFFLINE_CALISTIRMA.md
+- JURI_REHBERI_TR.md
+- TEKNIK_SORU_CEVAP_TR.md
+
 ## Data
 
 | Location | Content | Git |
