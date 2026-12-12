@@ -31,3 +31,9 @@ frontend/dist/
 .idea/
 Thumbs.db
 .DS_Store
+
+# --- generated deliverables / test artefacts (rebuilt by tools; not source) ---
+/teslim_icerik/
+/backend/ui_*.png
+/backend/e2e_ui_results.json
+*.mp4

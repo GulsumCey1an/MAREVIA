@@ -77,6 +77,20 @@ coverage), deterministic simulation, CPA/TCPA, offline MapLibre + Three.js dashb
   - Recorded-track gap teleport (acik_03).
   - Single-thread inference: 5.3 vs 14.3 ms per call, and reproducible.
 
+## Final release & critical recovery — done 2026-12-12 evening (details: SON_CIKTI_TR.md)
+- Official rules text supplied by the user (PDF not on disk). Implemented in `official/rules.py`:
+  - traffic position, CPA/TCPA, collision < 50 m, validity, iz/cpa submission rows, criteria 1–3, official baseline.
+- Shield v4: the official collision constraint is enforced (50 m + 30 m ASSUMED margin, 4 steps); the long-horizon traffic margin stays advisory.
+  - Before → after: open scenarios 2 collisions → 0; test collision passages 8 → 3.
+- UI:
+  - Session state machine (`officialSession.ts`), job cancel, stale-response guard.
+  - Official mode uses ENC only (2D + 3D land and bridges, no OSM).
+  - CPA/TCPA time series with clickable risk events (`OfficialTimeline.tsx`).
+  - 🏁 Yarışma Merkezi (`CompetitionCenter.tsx`): 20-criteria evidence matrix, local estimates + s/e plots, model comparison, submission, reproducibility.
+- Windows launcher `scripts/marevia_launcher.py`, root `MAREVIA_*.bat`, desktop shortcut.
+- Submission pipeline `tools/teslim.py` + standalone `teslim_sablon/calistir.py`.
+- Video `tools/video_kayit.py`; presentation `tools/sunum_olustur.js` → `sunum/MAREVIA_Sunum.pptx`; local criteria `tools/kriterler.py`.
+
 ## Architecture decisions (P2 additions)
 9. Official daily files are not normalized through the P1 path (422); they go through `OfficialStore` (bounded, resumable).
 10. Historical data is never "live": replay = advisory captain; counterfactual labelled in UI, reports and API notice.
@@ -87,21 +101,19 @@ coverage), deterministic simulation, CPA/TCPA, offline MapLibre + Three.js dashb
 13. Long work (ingest, comparison) runs as background jobs (`/api/jobs/{id}`); the UI polls.
 
 ## Open issues / risks
-- **On real data the AI is not better than the unassisted baseline on aggregate** (12 transits).
-  - Non-reactive: collisions 8 → 12; critical-risk time 11,449 → 11,195 s.
-  - Reactive assumption: collisions 0 → 8.
-  - Probable causes: the counterfactual setup is structurally biased toward the recorded track, and the captain is unstable on some transits (#6571 made 363 decision changes and did not finish).
-- There is no official map, bathymetry, TSS or current yet. Grounding is therefore UNKNOWN beyond OSM land contact.
-- v1.1 and the final scenarios have not been received. The discovery and compatibility check is ready, but no format is assumed.
-- The domain defaults are assumed. The empirical domain is measured but not used. The uncertainty radius is not calibrated.
-- The JS bundle is about 2 MB. There is a single global session.
+- Route imitation is worse than the official baseline on average (test 90.4 m vs 85.1 m). acik_03: model too fast (≈11–12 kn vs ≈9–10 kn).
+- 3 test passages still have an official collision: targets are non-reactive and some steps have no admissible action.
+- The shield margin (30 m) and horizon (4 steps) are engineering assumptions.
+- Official `kontrol.py`, the final scenarios and the video scenario arrive on 2026-12-13 at 09:00.
+  - Whether `cikti/rapor/` is allowed must be checked then.
+- The baseline must be compared with the official `ornek/calistir.py`.
+- Older real-data counterfactual captain (P2) is still not better than the unassisted baseline (12 transits). Unrelated to the official ML captain.
 - Full list: LIMITATIONS.md.
 
-## Next
-1. Saturday 09:00: run `cli info` on the final package, then `cli run <final scenario> --policy ai`. Extend `scenario.parse_scenario` if the schema differs, and add a test.
-2. If the rules document arrives: implement the official score and the submission format **exactly** as specified, and update R16–R18 in RESMI_GEREKSINIM_KONTROLU.md.
-3. Commit is local only. Pushing to the private remote needs user approval.
-4. Collision avoidance is weak (traffic features have low importance). Possible next steps: interaction-aware training and target-intent prediction.
+## Next (2026-12-13)
+1. Follow SON_CIKTI_TR.md §8 (installation + day plan) and §9 (submission). Extend the adapters and add a test if the final schema differs.
+2. Record the video for the designated scenario, then fill the [YARIN] boxes on slide 8 from official outputs only.
+3. Commits are local only. Pushing to the private remote needs user approval.
 
 ## Older plan (P4, superseded)
 1. Captain stability: tune the decision hysteresis and the side-switch penalty. Re-run the 12-transit evaluation, then a larger batch.

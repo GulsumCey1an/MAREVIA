@@ -81,7 +81,7 @@ export interface BasemapValidation {
   basemap_source: string; days_sampled: number; days_total: number; moving_fixes: number; moving_fixes_on_land: number;
   moving_on_land_pct: number | null; tanker_transit_fixes: number; tanker_transit_fixes_on_land: number; interpretation: string;
 }
-export interface LocalLand { lat: number; lon: number; radius_m: number; polygons: { outer: [number, number][]; holes: [number, number][][] }[]; source: string; }
+export interface LocalLand { lat: number; lon: number; radius_m: number; polygons: { outer: [number, number][]; holes: [number, number][][] }[]; bridges?: { outer: [number, number][]; holes: [number, number][][] }[]; source: string; }
 export interface DemoStep { id: string; kind: "synthetic" | "historical_replay" | "counterfactual"; title: string; say: string;
   scenario_hint?: string; ai?: boolean; dataset_id?: string; date?: string; track_id?: number; }
 export interface OfficialDataset { dataset_id: string; version: string; raw_files: number; ingested_days: number; pending_files: number; raw_bytes: number; }
@@ -94,7 +94,7 @@ export interface TankerRow {
   track_id: number; ship_type: number | null; ais_class: string | null; length_m: number | null; beam_m: number | null; draft_m: number | null;
   n_points: number; t_first: number; t_last: number; transit: Transit | null;
 }
-export interface Job<T = unknown> { id: string; kind: string; status: "running" | "done" | "error"; progress: string; result: T | null; error: string | null; seconds?: number; }
+export interface Job<T = unknown> { id: string; kind: string; status: "running" | "done" | "error" | "cancelled"; progress: string; result: T | null; error: string | null; seconds?: number; }
 export interface TimelinePoint { t: number; max_risk: number; min_range_m: number | null; n_targets: number; lat?: number; lon?: number; xte_m?: number | null; }
 export interface Variant { label: string; mode: SessionMode; ai_enabled: boolean; metrics: Metrics; decision_changes: number; timeline: TimelinePoint[]; track: [number, number][]; compute_s: number; log: string; }
 export interface Comparison { created_utc: string; variants: Variant[]; summary: string[]; fairness: string; limitations: string[]; session_id: string; saved_as?: string; }
@@ -127,7 +127,7 @@ export interface ScenarioEntry {
 export interface MapLayers {
   dataset_id: string; synthetic: boolean; bounds: number[] | null; layers: Record<string, GeoJSON.FeatureCollection>;
 }
-export interface Health { status: string; version: string; config_version: string; python: string; session: string | null; session_mode?: SessionMode | null; session_map: string | null; }
+export interface Health { status: string; app?: string; pid?: number; frontend_build?: string | null; version: string; config_version: string; python: string; session: string | null; session_mode?: SessionMode | null; session_map: string | null; }
 
 // ---- official competition package (EGETHON 2026) ----
 export type OfficialPolicy = "ai" | "ai_raw" | "baseline" | "recorded";
@@ -149,7 +149,12 @@ export interface OfficialStep {
   t: number; ts: number; lat: number; lon: number; cog: number; sog: number; s_m?: number; e_m?: number; axis_dir?: number;
   n_obs_2nm?: number; min_range_m?: number | null; min_cpa_m?: number | null; tcpa_at_min_cpa_s?: number | null;
   model_cog?: number; model_sog?: number; limited_cog?: number; limited_sog?: number; phys_limited?: boolean;
-  shield?: ShieldInfo | null; final?: boolean;
+  shield?: ShieldInfo | null; final?: boolean; official_min_sep_m?: number | null;
+}
+export interface OfficialRules {
+  collision_steps: number; min_official_separation_m: number | null; grounding_steps: number; out_of_coverage_steps: number;
+  physical_violations: Record<string, number>; reached_exit: boolean; termination_ok: boolean; step0_matches_baslangic: boolean;
+  valid_for_criteria_1_3: boolean; invalid_reasons: string[]; cpa_rows: number; cpa_tracks: number;
 }
 export interface OfficialTarget {
   id: number; lat: number; lon: number; lat_dr: number; lon_dr: number; sog: number | null; cog: number | null; age_s: number;
@@ -157,6 +162,7 @@ export interface OfficialTarget {
 }
 export interface OfficialMetrics {
   official: { karaya_oturma_adimi: number; note: string };
+  official_rules?: OfficialRules;
   unofficial: Record<string, unknown> & {
     status: string; duration_s: number; steps: number; physical_violations: Record<string, number>; kapsam_disi_adim: number;
     min_cpa_m_decision_time: number | null; steps_cpa_lt_0_1nm: number; steps_cpa_lt_0_25nm: number; min_actual_separation_m: number | null;
@@ -170,6 +176,8 @@ export interface OfficialRun {
   model: { name: string; version: string; algo: string; variant: string } | null; shield: Record<string, unknown> | null;
   trajectory: OfficialStep[]; frames: { t: number; targets: OfficialTarget[] }[] | null; metrics: OfficialMetrics;
   latency_ms: { mean: number; p95: number; max: number }; traffic_max_age_used_s: number; axis_length_m: number; duplicates_dropped: number;
+  iz?: { t: number; ts: number; lat: number; lon: number; cog: number; sog: number }[];
+  cpa?: { ts: number; track_id: number; cpa_nm: number; tcpa_sn: number }[];
 }
 export interface OfficialRunSummary { scenario: string; policy: OfficialPolicy; status: string; metrics: OfficialMetrics; model: OfficialRun["model"]; file: string; }
 export interface OfficialModelInfo {
@@ -183,3 +191,26 @@ export interface OfficialModelInfo {
   closed_loop?: Record<string, Record<string, Record<string, number>>>;
 }
 export interface OfflineReport { ready: boolean; checks: { check: string; ok: boolean; detail: unknown }[]; }
+
+// Competition centre (/api/officialpkg/merkez) — real files only; scores are LOCAL ESTIMATES
+export interface ImErr { n_grid: number; route_m: number | null; time_s: number | null; speed_kn: number | null; }
+export interface KriterSenaryo {
+  senaryo_id: string; grafik: string;
+  hatalar: Record<"ai" | "ai_raw" | "baseline", ImErr>;
+  guvenlik: Record<"ai" | "ai_raw" | "baseline", Partial<OfficialRules> & { sure_s?: number }>;
+  kriter_1_3: Record<"ai" | "ai_raw", { "1_rota": number | null; "2_zaman": number | null; "3_hiz": number | null; gecerli: boolean; not: string }>;
+}
+export interface EvalAgg { [k: string]: number | undefined; }
+export interface MerkezModel {
+  name: string | null; algo: string | null; variant: string | null; val: Record<string, number> | null; val_persistence: Record<string, number> | null;
+  closed_loop_val: Record<string, number> | null; fit_s: number | null; infer_ms_batch15: number | null; sha256: string | null; seed: number | null;
+}
+export interface Merkez {
+  kriterler: { not: string; formul: string; senaryolar: KriterSenaryo[] } | null;
+  teslim: { ozet: { senaryolar?: string[]; sure_sn_ilk_calisma?: number; determinizm?: unknown; calistir_rc?: number;
+    zip?: { dosya?: number; butunluk?: boolean; klasorler?: string[] } } | null;
+    zip_var: boolean; zip_mb: number | null; kontrol_raporu: string | null; yerel_denetim: string | null; };
+  modeller: MerkezModel[]; secili: { name: string; selected_by: string } | null;
+  veri_seti: { version?: string; rows?: number; features?: string[] } | null;
+  degerlendirmeler: Record<string, Record<string, EvalAgg> | null>;
+}

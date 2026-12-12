@@ -93,3 +93,37 @@ Kod yolları `backend/marevia/official/` altındadır (aksi belirtilmedikçe).
     başarısızsa açık hata verilir. Var olan dosyanın üzerine yazılmaz.
 36. **Final şeması farklıysa?** `parse_scenario` uyarı ya da hata verir. Uyarlayıcı `scenario.py` içine eklenir ve
     gerçek şekilden bir örnekle test edilir (AGENTS.md kuralı).
+
+## Resmî kurallar (2026-12-12 akşamı) ile ilgili sorular
+
+**S: Çarpışmayı nasıl tanımlıyorsunuz?**
+C: Resmî tanım şöyle:
+- T anında her trafik gemisinin [T−180 s, T] içindeki son kaydı (dosya sırasına göre) seçilir.
+- Seçilen kayıtta SOG/COG eksik ya da geçersizse gemi dışlanır; daha eski kayda düşülmez.
+- Seçilen kayıt resmî `ilerlet` ile T anına taşınır.
+- Tankere 50 m'den yakınsa çarpışma sayılır.
+
+Kod: `official/rules.py · OfficialTraffic, safety_report`. Testler: `test_official_traffic_*`.
+
+**S: Kalkan kararı mı veriyor?**
+C: Hayır.
+- Rota ve hız önerisini model verir.
+- Kalkan yalnız şu durumlarda öneriyi değiştirir:
+  - 4 adım içinde 80 m'den (50 m + 30 m VARSAYIM payı) yakın geçiş öngörülürse,
+  - kara veya DRVAL2 ≤ 10 alanına girilecekse,
+  - kapsam dışına çıkılacaksa.
+- Bu durumda öneriye en yakın uygun seçeneği uygular.
+- Ham karar ve uygulanan karar ayrı ayrı kaydedilir.
+- Test kümesinde müdahale oranı %2,4'tür.
+
+**S: Kalkan taklidi bozmuyor mu?**
+C: Biraz bozuyor: rota hatası 83,6 m'den 90,4 m'ye çıkıyor. Buna karşılık çarpışmalı geçiş 8'den 3'e iniyor (56 test
+geçişi). Çarpışma 1–3 kriterlerini geçersiz kıldığı için bu dengeyi bilinçli seçtik.
+
+**S: Açık senaryolardaki puanlarınız ne?**
+C: Kendi hesapladığımız yerel tahminler var (SON_CIKTI_TR.md §3). Bunlar jüri puanı değildir. Açık senaryolar üzerinde
+hiçbir ayar yapılmadı.
+
+**S: CPA/TCPA nasıl hesaplanıyor?**
+C: Kurallardaki teğet düzlem tanımıyla hesaplanıyor: R = 6371008.8 m; bağıl hız 0 ise TCPA = 0; negatif TCPA korunur.
+Kenar durumları birim testlidir. Çıktı `cpa_<id>.csv` dosyasına yazılır.

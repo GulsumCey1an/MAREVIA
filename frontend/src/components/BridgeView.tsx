@@ -10,6 +10,7 @@ import { ENC_TR, LEVEL_COLOR, LEVEL_TR } from "../ui";
 // path on the water, CPA markers, OSM land extruded at a nominal height (visual only; no terrain heights in data).
 const EYE_H = 30; // m above waterline (assumed bridge eye height)
 const LAND_H = 25; // nominal land extrusion height (visual, not measured)
+const BRIDGE_H = 45; // nominal bridge deck height (visual, not measured)
 const RANK: Record<string, number> = { critical: 5, high: 4, medium: 3, low: 2, unknown: 1, none: 0 };
 
 function label(text: string, color: string): THREE.Sprite {
@@ -31,7 +32,7 @@ interface Ctx {
   labels: Map<string, THREE.Sprite>; land: THREE.Group; path: THREE.Line; cpaPts: THREE.Group; landCenter: [number, number] | null;
 }
 
-export function BridgeView({ frame, tall }: { frame: VizFrame | null; tall?: boolean }) {
+export function BridgeView({ frame, tall, official }: { frame: VizFrame | null; tall?: boolean; official?: boolean }) {
   const el = useRef<HTMLDivElement>(null);
   const ctx = useRef<Ctx | null>(null);
   const [land, setLand] = useState<LocalLand | null>(null);
@@ -67,27 +68,36 @@ export function BridgeView({ frame, tall }: { frame: VizFrame | null; tall?: boo
     return () => { cancelAnimationFrame(raf); ro.disconnect(); r.dispose(); host.innerHTML = ""; ctx.current = null; };
   }, []);
 
-  // OSM land around the own ship (refetched when the ship moved > 2 km from the last centre)
+  // Land around the own ship: official ENC (LNDARE + BRIDGE) in the official workspace, otherwise OSM
+  const srcKey = official ? "enc" : "osm";
+  const srcRef = useRef(srcKey); // refetched when the ship moved > 2 km or the source changed
   const own = frame?.vessels.find((v) => v.is_own_ship) ?? null;
   useEffect(() => {
     const c = ctx.current;
     if (!own || !c || fetching.current || frame?.origin === "synthetic") return;
-    if (land) { const [dx, dy] = enu(land.lat, land.lon, own.lat, own.lon); if (Math.hypot(dx, dy) < 2000) return; }
+    const switched = srcRef.current !== srcKey;
+    if (land && !switched) { const [dx, dy] = enu(land.lat, land.lon, own.lat, own.lon); if (Math.hypot(dx, dy) < 2000) return; }
+    srcRef.current = srcKey;
     fetching.current = true;
-    api.basemapLocal(own.lat, own.lon, 7000).then((l) => {
+    (official ? api.officialLocal(own.lat, own.lon, 7000) : api.basemapLocal(own.lat, own.lon, 7000)).then((l) => {
       setLand(l);
       c.land.clear();
-      const mat = new THREE.MeshStandardMaterial({ color: "#2a3a30", roughness: 1 });
-      for (const p of l.polygons) {
-        const shape = new THREE.Shape(p.outer.map(([x, y]) => new THREE.Vector2(x, y)));
-        for (const h of p.holes) shape.holes.push(new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x, y))));
-        const m = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: LAND_H, bevelEnabled: false }), mat);
-        m.rotation.x = -Math.PI / 2;
-        c.land.add(m);
-      }
+      const add = (polys: LocalLand["polygons"], mat: THREE.Material, h: number, z: number) => {
+        for (const p of polys) {
+          const shape = new THREE.Shape(p.outer.map(([x, y]) => new THREE.Vector2(x, y)));
+          for (const hh of p.holes) shape.holes.push(new THREE.Path(hh.map(([x, y]) => new THREE.Vector2(x, y))));
+          const m = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false }), mat);
+          m.rotation.x = -Math.PI / 2;
+          m.position.y = z;
+          c.land.add(m);
+        }
+      };
+      add(l.polygons, new THREE.MeshStandardMaterial({ color: "#2a3a30", roughness: 1 }), LAND_H, 0);
+      // bridge decks: thin slab at a nominal deck height (visual only)
+      if (l.bridges) add(l.bridges, new THREE.MeshStandardMaterial({ color: "#e08a4a", roughness: 0.6 }), 4, BRIDGE_H);
       c.landCenter = [l.lat, l.lon];
-    }).catch(() => { /* no basemap: open water view */ }).finally(() => { fetching.current = false; });
-  }, [own?.lat, own?.lon, frame?.origin]); // eslint-disable-line react-hooks/exhaustive-deps
+    }).catch(() => { c.land.clear(); setLand(null); /* no land data: open water view */ }).finally(() => { fetching.current = false; });
+  }, [own?.lat, own?.lon, frame?.origin, srcKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const c = ctx.current;
@@ -159,7 +169,7 @@ export function BridgeView({ frame, tall }: { frame: VizFrame | null; tall?: boo
   const top = [...(frame?.assessments ?? [])].sort((a, b) => b.risk_score - a.risk_score)[0];
   return (
     <section className="card bridge">
-      <h3>3D Köprü Üstü <span className="dim small" title="Kamera görüntüsü değildir; konumlar AIS/simülasyondan, kara OSM'den nominal yükseklikle çizilir">SİMÜLE GÖRÜNÜM</span>
+      <h3>3D Köprü Üstü <span className="dim small" title={official ? "Kamera görüntüsü değildir; konumlar resmî simülasyondan, kara ve köprüler resmî ENC haritasından nominal yükseklikle çizilir" : "Kamera görüntüsü değildir; konumlar AIS/simülasyondan, kara OSM'den nominal yükseklikle çizilir"}>SİMÜLE GÖRÜNÜM</span>
         <span className="seg mini">{(["port", "bow", "stbd", "aft"] as const).map((k) => (
           <button key={k} className={view === k ? "on" : ""} onClick={() => setView(k)} title="Bakış yönü">{{ port: "İsk", bow: "Baş", stbd: "Snc", aft: "Kıç" }[k]}</button>))}</span>
       </h3>
@@ -173,7 +183,7 @@ export function BridgeView({ frame, tall }: { frame: VizFrame | null; tall?: boo
               <div style={{ color: LEVEL_COLOR[top.risk_level] }}>EN RİSKLİ: {frame?.vessels.find((v) => v.vessel_id === top.target_id)?.name ?? top.target_id}
                 {" · "}{ENC_TR[top.encounter] ?? top.encounter} · CPA {fmt(nm(top.cpa_m), 2)} nm</div>
             ) : <div className="dim">Riskli hedef yok</div>}
-            <div className="dim">{frame?.origin === "synthetic" ? "Sentetik senaryo: kara çizilmez" : land ? `Kara: OSM, nominal ${LAND_H} m (ölçüsüz)` : "Kara verisi yok"} · halkalar 0.5 nm</div>
+            <div className="dim">{frame?.origin === "synthetic" ? "Sentetik senaryo: kara çizilmez" : land ? (official ? `Kara/köprü: resmî ENC haritası (LNDARE/BRIDGE), nominal yükseklik ${LAND_H} m / köprü ${BRIDGE_H} m (görsel)` : `Kara: OSM, nominal ${LAND_H} m (ölçüsüz)`) : "Kara verisi yok"} · halkalar 0.5 nm</div>
           </div>
         )}
       </div>

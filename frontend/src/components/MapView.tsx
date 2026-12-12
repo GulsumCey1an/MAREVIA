@@ -83,6 +83,9 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
   const [ready, setReady] = useState(false);
   const [bmState, setBmState] = useState<"loading" | "ok" | "missing">("loading");
   const [panel, setPanel] = useState(false); void compact;
+  const [legendOpen, setLegendOpen] = useState(() => window.innerHeight >= 900);
+  const attrib = useRef<AttributionControl | null>(null);
+  const officialMap = layers?.dataset_id === "official_enc";
   const fitted = useRef<string | null>(null);
   const labels = useRef<{ m: Marker; minZ: number }[]>([]);
   const ownMarker = useRef<Marker | null>(null);
@@ -94,7 +97,8 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
     const m = new MLMap({ container: el.current!, style: STYLE, center: [29.05, 41.1], zoom: 11, attributionControl: false });
     m.addControl(new NavigationControl({ visualizePitch: true }), "top-right");
     m.addControl(new ScaleControl({ unit: "nautical" }), "bottom-left");
-    m.addControl(new AttributionControl({ compact: true, customAttribution: "Kıyı: © OpenStreetMap katkıcıları (ODbL) · görsel altlık, seyir haritası değildir" }), "bottom-right");
+    attrib.current = new AttributionControl({ compact: true, customAttribution: "Kıyı: © OpenStreetMap katkıcıları (ODbL) · görsel altlık, seyir haritası değildir" });
+    m.addControl(attrib.current, "bottom-right");
     popup.current = new Popup({ closeButton: false, closeOnClick: false, offset: 14, maxWidth: "320px", className: "vtip" });
     m.on("load", () => {
       for (const l of MAP_LAYERS) m.addSource(`map-${l}`, { type: "geojson", data: EMPTY });
@@ -213,9 +217,11 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
     const m = map.current;
     if (!m || !ready) return;
     const set = (ids: string[], on: boolean) => ids.forEach((id) => m.getLayer(id) && m.setLayoutProperty(id, "visibility", on ? "visible" : "none"));
-    const coast = vis.coast && !layers?.synthetic; // never draw real coastline under a SYNTHETIC map
+    // never draw the OSM coastline under a SYNTHETIC map, nor in the official workspace (competition data only)
+    const noOsm = !!layers?.synthetic || layers?.dataset_id === "official_enc";
+    const coast = vis.coast && !noOsm;
     set(["bm-water", "bm-land", "bm-coast"], coast);
-    set(["bm-bridge", "bm-mark"], vis.marks && !layers?.synthetic);
+    set(["bm-bridge", "bm-mark"], vis.marks && !noOsm);
     set(["route"], vis.route);
     set(["corridor", "corridor-line"], vis.corridor);
     set(["pred-line", "pred-unc", "pred-unc-line"], vis.predictions);
@@ -226,6 +232,15 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
     const lab = vis.labels && coast;
     for (const l of labels.current) l.m.getElement().style.visibility = lab ? "" : "hidden";
   }, [vis, ready, layers?.synthetic, bmState]);
+
+  // OSM attribution only while the OSM basemap is shown (official workspace = competition data only)
+  useEffect(() => {
+    const m = map.current, a = attrib.current;
+    if (!m || !a) return;
+    const want = !officialMap && !layers?.synthetic;
+    if (want && !m.hasControl(a)) m.addControl(a, "bottom-right");
+    if (!want && m.hasControl(a)) m.removeControl(a);
+  }, [officialMap, layers?.synthetic, ready]);
 
   // static map layers (synthetic/official chart)
   useEffect(() => {
@@ -348,8 +363,8 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
       {layers?.synthetic && <div className="map-banner">SENTETİK HARİTA · gerçek coğrafya değildir (gerçek kıyı çizgisi gizlendi)</div>}
       {!layers && <div className="map-banner muted" title="OSM kıyı çizgisi yalnızca kara temasını gösterir; derinlik, sığlık ve iskele/engel verisi yoktur">
         {bmState === "ok" ? "Görsel kıyı altlığı (OSM) · resmî seyir haritası değil · derinlik BİLİNMİYOR" : bmState === "missing" ? "Kıyı altlığı yok · karaya oturma riski BİLİNMİYOR" : "Kıyı altlığı yükleniyor…"}</div>}
-      {layers?.dataset_id === "official_enc" && <div className="map-banner muted" title="Resmî yarışma haritası (ENC tabanlı simülasyon haritası, 1:22.000). Karaya oturma metriği bu haritayla resmî yardımcı (HaritaKontrol) üzerinden hesaplanır. OSM kıyı çizgisi kapsam dışında yalnızca görsel bağlamdır.">
-        RESMİ ENC HARİTASI 1:22.000 · <span style={{ color: "#e08a4a" }}>turuncu</span> = resmî karaya oturma alanı (kara / DRVAL2 ≤ 10 m) · mor = trafik ayırım · kesikli = kapsam sınırı · OSM yalnız görsel</div>}
+      {layers?.dataset_id === "official_enc" && <div className="map-banner muted enc-banner" title="Resmî yarışma haritası (ENC tabanlı simülasyon haritası, 1:22.000). Karaya oturma metriği bu haritayla resmî yardımcı (HaritaKontrol) üzerinden hesaplanır. Resmî modda OSM ve çevrim içi servis kullanılmaz.">
+        RESMİ ENC HARİTASI 1:22.000 · <span style={{ color: "#e08a4a" }}>turuncu</span> = resmî karaya oturma alanı (kara / DRVAL2 ≤ 10 m) · mor = trafik ayırım · kesikli = kapsam sınırı · yalnız yarışma verisi</div>}
       {frame?.notice && <div className={`notice-banner mode-${frame.mode}`}>{frame.notice}</div>}
       <div className="mapctl">
         <div className="mapctl-btns">
@@ -378,7 +393,9 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
           </div>
         )}
       </div>
-      <div className="legend">
+      <button className={`legend-toggle ${legendOpen ? "open" : ""}`} onClick={() => setLegendOpen((x) => !x)} title="Harita lejantını aç/kapat">
+        {legendOpen ? "Lejant ▾" : "Lejant ▸"}</button>
+      {legendOpen && <div className="legend">
         <div><i className="sw ring" style={{ borderColor: "#3dd6d0" }} />Kendi tanker <i className="sw" style={{ background: "#ffb547" }} />Seçili hedef</div>
         <div>{(["critical", "high", "medium", "low", "none"] as RiskLevel[]).map((l) => <span key={l}><i className="sw" style={{ background: LEVEL_COLOR[l] }} />{LEVEL_TR[l]} </span>)}</div>
         <div><i className="ln" style={{ borderColor: "#3dd6d0" }} />{VECTOR_MIN} dk vektör <i className="ln dash" style={{ borderColor: "#ffb547" }} />CPA hattı</div>
@@ -387,7 +404,7 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
         {heat && <div><i className="sw" style={{ background: "linear-gradient(90deg,#1d8f8b,#ffb547,#ff4d5e)" }} />Öngörülen risk alanı ({Math.round(heat.horizon_s / 60)} dk)</div>}
         {whatif && <div><i className="ln dash" style={{ borderColor: "#ffb547" }} />What-if tahmini iz (gerçekleşmedi)</div>}
         {anomalies && anomalies.length > 0 && vis.anomalies && <div><i className="sw ring" style={{ borderColor: "#ff4d5e" }} />Anomali (yüksek/orta/düşük)</div>}
-      </div>
+      </div>}
     </div>
   );
 }

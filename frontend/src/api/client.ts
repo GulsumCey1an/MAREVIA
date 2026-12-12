@@ -1,8 +1,7 @@
 import type {
   Anomalies, BasemapValidation, DemoStep, LocalLand, VersionInfo,
   AuditItem, Comparison, DatasetInfo, Health, Heatmap, Job, MapLayers, OfficialDataset, OfficialDay, ScenarioEntry, SchemaReport,
-  SessionInfo, SimClockState, OfficialScenarioSummary, OfficialRun, OfficialRunSummary, OfficialModelInfo, OfflineReport, OfficialPolicy, TankerRow, TimelinePoint, ValidationReport, VizFrame, WhatIf,
-} from "./types";
+  SessionInfo, SimClockState, OfficialScenarioSummary, OfficialRun, OfficialRunSummary, OfficialModelInfo, OfflineReport, OfficialPolicy, TankerRow, TimelinePoint, ValidationReport, VizFrame, WhatIf, Merkez } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -37,6 +36,7 @@ export const api = {
   offOffline: () => req<OfflineReport>("/api/officialpkg/offline"),
   offUpload: (file: File) => { const fd = new FormData(); fd.append("file", file); return req<OfficialScenarioSummary>("/api/officialpkg/scenarios/upload", { method: "POST", body: fd }); },
   health: () => req<Health>("/api/health"),
+  merkez: () => req<Merkez>("/api/officialpkg/merkez"),
   datasets: () => req<DatasetInfo[]>("/api/datasets"),
   schema: (ds: string, file: string) => req<SchemaReport>(`/api/datasets/${enc(ds)}/schema?file=${enc(file)}`),
   normalize: (ds: string, file: string) => post<ValidationReport>(`/api/datasets/${enc(ds)}/normalize?file=${enc(file)}`),
@@ -58,12 +58,14 @@ export const api = {
     post<{ session: SessionInfo; frame: VizFrame; map_dataset_id: null }>("/api/replay/load", body),
   // ---- P3 ----
   basemap: () => req<GeoJSON.FeatureCollection & { properties?: Record<string, unknown> }>("/api/basemap"),
+  officialLocal: (lat: number, lon: number, radius_m = 7000) => req<LocalLand>(`/api/officialpkg/local?lat=${lat}&lon=${lon}&radius_m=${radius_m}`),
   basemapLocal: (lat: number, lon: number, radius_m = 6000) => req<LocalLand>(`/api/basemap/local?lat=${lat}&lon=${lon}&radius_m=${radius_m}`),
   basemapValidation: (ds = "official.v1.0") => req<BasemapValidation>(`/api/basemap/validation?dataset_id=${enc(ds)}`),
   versions: () => req<VersionInfo[]>("/api/official/versions"),
   anomalies: (ds: string, date: string) => req<Anomalies>(`/api/official/${enc(ds)}/anomalies?date=${enc(date)}`),
   demoPlan: () => req<{ steps: DemoStep[]; note: string }>("/api/demo/plan"),
   job: <T>(id: string) => req<Job<T>>(`/api/jobs/${enc(id)}`),
+  jobCancel: (id: string) => post<Job<unknown>>(`/api/jobs/${enc(id)}/cancel`, {}),
   // ---- P2: session analysis ----
   info: () => req<SessionInfo>("/api/sim/info"),
   setAi: (enabled: boolean) => post<SessionInfo>("/api/sim/ai", { enabled }),

@@ -31,10 +31,17 @@ def find_package_dir(root: Path | None = None) -> Path | None:
 
 
 def _load_module(name: str, path: Path):
+    # Never write __pycache__ into data/official/** (read-only provenance): bytecode writing is disabled while the
+    # official helpers (and anything they import from their own folder) are loaded.
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    prev = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    finally:
+        sys.dont_write_bytecode = prev
     return mod
 
 

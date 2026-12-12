@@ -14,13 +14,15 @@ import { BridgeView } from "./components/BridgeView";
 import { CaptainPanel } from "./components/CaptainPanel";
 import { AnalysisPanel } from "./components/AnalysisPanel";
 import { HelpPanel } from "./components/HelpPanel";
+import { OfficialTimeline } from "./components/OfficialTimeline";
+import { CompetitionCenter } from "./components/CompetitionCenter";
 import { JuryPanel } from "./components/JuryPanel";
 import { AnomalyPanel } from "./components/AnomalyPanel";
 import { VersionsPanel } from "./components/VersionsPanel";
 import { OfficialPanel } from "./components/OfficialPanel";
 import { OfficialDecision, OfficialPlayer } from "./components/OfficialDecision";
-import { officialFrame, POLICY_TR, runTracks } from "./official";
-import type { OfficialRun } from "./api/types";
+import { officialFrame, POLICY_TR, previewFrame, runTracks } from "./official";
+import { PHASE_TR, useOfficialSession } from "./officialSession";
 import { DEFAULT_VIS, type LayerVis, type UiMode } from "./ui";
 
 export interface Toast { id: number; kind: "error" | "info"; text: string; }
@@ -48,13 +50,9 @@ export default function App() {
   const [tab, setTab] = useState<LeftTab>("official");
   const [drawer, setDrawer] = useState(ui !== "jury");
   const [help, setHelp] = useState(false);
+  const [center, setCenter] = useState(false);
   const tid = useRef(0);
-  // official scenario playback (client-side stepping through a finished backend run; all values from the backend)
-  const [off, setOff] = useState<OfficialRun | null>(null);
-  const [offStep, setOffStep] = useState(0);
-  const [offPlaying, setOffPlaying] = useState(false);
-  const [offSpeed, setOffSpeed] = useState(10);
-  const [offPause, setOffPause] = useState("DURAKLATILDI · yeni yüklendi");
+  // official map layers + axis (loaded once when the official workspace is first shown)
   const [offLayers, setOffLayers] = useState<MapLayers | null>(null);
   const [offAxis, setOffAxis] = useState<GeoJSON.FeatureCollection | null>(null);
 
@@ -123,7 +121,6 @@ export default function App() {
   // one entry point for every session load: resets all per-session UI state so indicators never go stale
   const loaded = useCallback((f: VizFrame, s: SessionInfo | null, mapDs: string | null) => {
     setFrame(f); setSelected(null); setTracks(null); setWhatif(null); setHeat(null);
-    setOff(null); setOffPlaying(false);
     if (s) setInfo(s);
     sessionLoaded();
     if (mapDs) showMap(mapDs); else setMapLayers(null);
@@ -132,27 +129,26 @@ export default function App() {
       : f.mode === "counterfactual" ? "Karşı-olgusal simülasyon yüklendi" : "Sentetik senaryo yüklendi");
   }, [sessionLoaded, showMap, notify]);
 
-  const openOfficial = useCallback(async (r: OfficialRun) => {
-    setOff(r); setOffStep(0); setOffPlaying(false); setOffPause("DURAKLATILDI · yeni yüklendi"); setSelected(null); setWhatif(null); setHeat(null); setHeatOn(false);
-    try {
-      if (!offLayers) setOffLayers(await api.offMapLayers());
-      if (!offAxis) { const a = await api.offAxis(); setOffAxis({ type: "FeatureCollection", features: [{ ...a, properties: { ...a.properties, kind: "route" } }] }); }
-    } catch (e) { onError(e); }
-  }, [offLayers, offAxis, onError]);
-  // explicit playback clock: one step per (adim_sn / speed) seconds; pause reasons are shown
+  // ---- official workspace: its own session state machine; never mixed with replay / synthetic sessions ----
+  const sess = useOfficialSession(onError, notify);
+  const officialWs = tab === "official";
   useEffect(() => {
-    if (!off || !offPlaying) return;
-    const n = off.trajectory.length;
-    const h = setInterval(() => setOffStep((k) => {
-      if (k >= n - 1) { setOffPlaying(false); setOffPause(`BİTTİ · ${off.status === "completed" ? "çıkışa ulaşıldı" : "zaman aşımı"}`); return k; }
-      return k + 1;
-    }), Math.max(30, (off.scenario.adim_sn / offSpeed) * 1000));
-    return () => clearInterval(h);
-  }, [off, offPlaying, offSpeed]);
-  const setPlaying = (b: boolean) => { setOffPlaying(b); if (!b) setOffPause("DURAKLATILDI · kullanıcı"); };
-  const stepTo = (k: number) => { setOffStep(k); if (offPlaying) { setOffPlaying(false); setOffPause("DURAKLATILDI · elle adım"); } };
-  const offFrame = off ? officialFrame(off, offStep) : null;
-  const viewFrame = offFrame ?? frame;
+    if (!officialWs || (offLayers && offAxis)) return;
+    let alive = true;
+    (async () => {
+      try {
+        if (!offLayers) { const l = await api.offMapLayers(); if (alive) setOffLayers(l); }
+        if (!offAxis) { const a = await api.offAxis(); if (alive) setOffAxis({ type: "FeatureCollection", features: [{ ...a, properties: { ...a.properties, kind: "route" } }] }); }
+      } catch (e) { onError(e); }
+    })();
+    return () => { alive = false; };
+  }, [officialWs, offLayers, offAxis, onError]);
+  useEffect(() => { setSelected(null); }, [sess.selected?.key, sess.run]);
+  const off = officialWs ? sess.run : null;
+  const offFrame = officialWs ? (sess.run ? officialFrame(sess.run, sess.step) : sess.selected ? previewFrame(sess.selected) : null) : null;
+  const viewFrame = officialWs ? offFrame : frame;
+  // stale-bundle guard: the backend reports the fingerprint of frontend/dist; this bundle knows its own
+  const staleBundle = !!health?.frontend_build && __MAREVIA_BUILD__ !== "dev" && health.frontend_build !== __MAREVIA_BUILD__;
 
   const own = viewFrame?.vessels.find((v) => v.is_own_ship) ?? null;
   const sel = viewFrame?.vessels.find((v) => v.vessel_id === selected) ?? own;
@@ -172,13 +168,15 @@ export default function App() {
 
   return (
     <div className={`shell ${jury ? "jury" : ""}`}>
-      <TopBar health={health} healthErr={healthErr} frame={viewFrame} origins={origins} info={off ? null : info}
-        extra={off ? [`${off.scenario.senaryo_id} · ${POLICY_TR[off.policy][0]}${off.model ? ` · ${off.model.name}` : ""}`, POLICY_TR[off.policy][1]] : null} ui={ui} setUi={setUi} onHelp={() => setHelp(true)} />
+      <TopBar health={health} healthErr={healthErr} frame={viewFrame} origins={origins} info={officialWs ? null : info}
+        extra={officialWs ? (off ? [`${off.scenario.senaryo_id} · ${POLICY_TR[off.policy][0]}${off.model ? ` · ${off.model.name}` : ""}`, POLICY_TR[off.policy][1]]
+          : sess.selected ? [`${sess.selected.senaryo_id} · ${PHASE_TR[sess.phase]}`, sess.message] : null) : null} ui={ui} setUi={setUi} onHelp={() => setHelp(true)} onCenter={() => setCenter(true)} />
+      {staleBundle && <div className="stale-banner">Tarayıcı ESKİ bir arayüz gösteriyor. Sayfayı yenileyin (Ctrl+F5).</div>}
       <aside className="left panel-col">
         <div className="tabs">
           {TABS.map(([k, l, tip]) => <button key={k} className={tab === k ? "on" : ""} title={tip} onClick={() => setTab(k)}>{l}</button>)}
         </div>
-        {tab === "official" && <OfficialPanel onRun={openOfficial} onError={onError} notify={notify} active={off} />}
+        {tab === "official" && <OfficialPanel sess={sess} onError={onError} notify={notify} />}
         {tab === "jury" && <JuryPanel info={info} onError={onError} onLoaded={loaded} onFrame={setFrame} />}
         {tab === "scenario" && <ScenarioPanel onError={onError} onLoaded={(f, mapDs) => loaded(f, null, mapDs)} />}
         {tab === "real" && <RealDataPanel onError={onError} notify={notify} info={info} onLoaded={(f, s) => loaded(f, s, null)} />}
@@ -190,23 +188,26 @@ export default function App() {
         </>)}
       </aside>
       <main className="center">
-        <MapView layers={off ? offLayers : mapLayers} frame={viewFrame} tracks={off ? runTracks(off, offStep) : tracks?.fc ?? null} selected={selected} onSelect={setSelected}
-          route={off ? offAxis : route} heat={off ? null : heat} whatif={off ? null : whatif} anomalies={anoms} vis={vis} setVis={setVis} compact={jury} />
-        {off ? <OfficialPlayer run={off} step={offStep} setStep={stepTo} playing={offPlaying} setPlaying={setPlaying} speed={offSpeed} setSpeed={setOffSpeed} pause={offPause} />
+        <MapView layers={officialWs ? offLayers : mapLayers} frame={viewFrame} tracks={officialWs ? (off ? runTracks(off, sess.step) : null) : tracks?.fc ?? null} selected={selected} onSelect={setSelected}
+          route={officialWs ? offAxis : route} heat={officialWs ? null : heat} whatif={officialWs ? null : whatif} anomalies={officialWs ? null : anoms} vis={vis} setVis={setVis} compact={jury} />
+        {officialWs ? <OfficialPlayer sess={sess} />
           : <SimControls frame={frame} setFrame={setFrame} onError={onError} info={info} setInfo={setInfo} heatOn={heatOn} onHeat={() => setHeatOn((x) => !x)} />}
         <div className={`drawer ${drawer ? "open" : ""}`}>
           <button className="drawer-toggle" onClick={() => setDrawer((x) => !x)} title="Zaman çizelgesi, AI vs yardımsız karşılaştırma, what-if, denetim izi, parametreler, rapor">
             {drawer ? "▾ Analiz" : "▴ Analiz"}</button>
-          {drawer && !off && <AnalysisPanel frame={frame} info={info} onWhatIf={setWhatif} onError={onError} />}
+          {drawer && !officialWs && <AnalysisPanel frame={frame} info={info} onWhatIf={setWhatif} onError={onError} />}
         </div>
       </main>
       <aside className="right panel-col">
-        <BridgeView frame={viewFrame} tall={jury} />
-        {off ? <OfficialDecision run={off} step={offStep} /> : <CaptainPanel frame={frame} simple={jury} />}
+        <BridgeView frame={viewFrame} tall={jury} official={officialWs} />
+        {officialWs ? (off ? <><OfficialDecision run={off} step={sess.step} /><OfficialTimeline run={off} step={sess.step} onSeek={(i) => { sess.pause(); sess.stepTo(i); }} /></>
+          : <div className="panel captain"><h3>Karar</h3><div className="small dim">{sess.selected ? `${sess.selected.senaryo_id}: ${sess.message}. "Simülasyonu Başlat" ile hesaplayın ya da sonuç tablosundan bir çalıştırma açın.` : "Soldan bir resmî senaryo seçin."}</div></div>)
+          : <CaptainPanel frame={frame} simple={jury} />}
         {!jury && <VesselPanel vessel={sel ?? null} frame={viewFrame} />}
         <RiskPanel frame={viewFrame} onSelect={setSelected} selected={selected} limit={jury ? 6 : undefined} />
       </aside>
       {help && <HelpPanel onClose={() => setHelp(false)} />}
+      {center && <CompetitionCenter onClose={() => setCenter(false)} health={health} />}
       <div className="toasts">
         {toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}</div>)}
       </div>

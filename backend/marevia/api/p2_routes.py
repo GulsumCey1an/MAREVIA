@@ -49,6 +49,10 @@ class WhatIfRequest(BaseModel):
     hold_s: float | None = None
 
 
+class JobCancelled(Exception):
+    pass
+
+
 class Jobs:
     def __init__(self):
         self.jobs: dict[str, dict] = {}
@@ -64,17 +68,30 @@ class Jobs:
                    "result": None, "error": None}
             self.jobs[jid] = job
 
+        def progress(msg):
+            if job.get("cancel"):
+                raise JobCancelled()
+            job["progress"] = msg
+
         def run():
             t0 = time.time()
             try:
-                job["result"] = fn(lambda msg: job.__setitem__("progress", msg))
+                job["result"] = fn(progress)
                 job["status"] = "done"
+            except JobCancelled:
+                job["status"], job["error"] = "cancelled", "kullanıcı iptal etti"
             except Exception as e:  # reported to UI
                 job["status"], job["error"] = "error", f"{type(e).__name__}: {e}"
             job["seconds"] = round(time.time() - t0, 1)
 
         threading.Thread(target=run, daemon=True).start()
         return job
+
+    def cancel(self, jid: str) -> dict:
+        j = self.get(jid)
+        if j["status"] == "running":
+            j["cancel"] = True
+        return j
 
     def get(self, jid: str) -> dict:
         if jid not in self.jobs:
@@ -348,6 +365,10 @@ def register_p2(app: FastAPI, s: Settings, reg: Registry, state: dict, load_map,
             return r
 
         return jobs.start(f"compare:{sid}", work)
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def job_cancel(job_id: str):
+        return jobs.cancel(job_id)
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str):

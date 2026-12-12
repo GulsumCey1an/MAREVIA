@@ -80,6 +80,13 @@ class ShieldConfig:
     # are computed and logged as warnings but only grounding / coverage exits make a candidate inadmissible.
     # "enforce" = traffic margins are also hard constraints (kept for sensitivity analysis).
     traffic_mode: str = "advisory"
+    # OFFICIAL collision rule (rules text 2026-12-12): distance to an official traffic position < 50 m at any step.
+    # Enforced as a hard constraint over a short horizon with targets propagated in a straight line from their last
+    # record (the official traffic-position definition). The buffer is an engineering margin (ASSUMED) covering
+    # records that arrive between decisions; it is reported with every decision.
+    collision_m: float = 50.0
+    collision_buffer_m: float = 30.0
+    collision_horizon_steps: int = 4
 
 
 @dataclass
@@ -107,6 +114,9 @@ class Targets:
             x = x.copy(); y = y.copy()
             x[self.lane], y[self.lane] = lx, ly
         return x, y
+
+    def at_straight(self, dt_s: float):
+        return self.x + self.vx * dt_s, self.y + self.vy * dt_s
 
     def with_lanes(self, ax, max_angle_deg: float = LANE_MAX_ANGLE_DEG):
         """Mark targets whose course is within max_angle of the local axis direction (either way) as lane-following."""
@@ -153,6 +163,8 @@ class Shield:
         cur_c, cur_s = np.full(N, cog_cur), np.full(N, sog_cur)
         pc, ps = np.full(N, prev_cog), np.full(N, prev_sog)  # action before current (for dcog/dsog features)
         margins = np.full((N, H), np.inf)
+        coll = np.full((N, H), np.inf)        # straight-line (official-definition) separation - (collision_m + buffer)
+        c_lim = self.cfg.collision_m + self.cfg.collision_buffer_m
         la, lo = np.full(N, lat), np.full(N, lon)
         dcrit = self.d_crit(tg.length) if len(tg.x) else np.array([])
         for k in range(H):
@@ -177,12 +189,15 @@ class Shield:
                     tx, ty = tg.at((k + f) * dt)
                     d = np.hypot(tx[None, :] - ox[:, None], ty[None, :] - oy[:, None]) - dcrit[None, :]
                     m = np.minimum(m, d.min(1))
+                    sx, sy = tg.at_straight((k + f) * dt)
+                    dsx = np.hypot(sx[None, :] - ox[:, None], sy[None, :] - oy[:, None]).min(1) - c_lim
+                    coll[:, k] = np.minimum(coll[:, k], dsx)
                 margins[:, k] = m
             pc, ps = cur_c, cur_s
             cur_c, cur_s = a_c, a_s
             la, lo = la2, lo2
             LA[:, k + 1], LO[:, k + 1] = la, lo
-        return LA, LO, margins
+        return LA, LO, margins, coll
 
     def ground_first(self, LA, LO):
         """First step index (0-based) whose segment hits the official forbidden area or leaves coverage; H if none."""
@@ -213,30 +228,39 @@ class Shield:
             if key not in seen:
                 seen.add(key); uniq.append((cc, ss))
         cc = np.array([u[0] for u in uniq]); ss = np.array([u[1] for u in uniq])
-        LA, LO, margins = self.rollout(lat, lon, cog_cur, sog_cur, prev_cog, prev_sog, cc, ss, tg)
+        LA, LO, margins, coll = self.rollout(lat, lon, cog_cur, sog_cur, prev_cog, prev_sog, cc, ss, tg)
         H = cfg.horizon_steps
         g = self.ground_first(LA, LO)
         worst = margins.min(1)
         ground_ok = g >= H
         traffic_ok = worst >= 0
-        adm = ground_ok & traffic_ok if cfg.traffic_mode == "enforce" else ground_ok.copy()
+        Hc = max(1, min(cfg.collision_horizon_steps, H))
+        cworst = coll[:, :Hc].min(1)
+        coll_ok = cworst >= 0
+        adm = ground_ok & coll_ok
+        if cfg.traffic_mode == "enforce":
+            adm = adm & traffic_ok
         dev = np.abs(wrap180(cc - prop_cog)) / 10.0 + np.abs(ss - prop_sog) / 0.8
         dev = dev + cfg.port_penalty * (wrap180(cc - prop_cog) < -0.5)
         res = {"n_candidates": int(len(cc)), "proposal_ground_step": int(g[0]) if g[0] < H else None,
                "proposal_margin_m": None if not np.isfinite(worst[0]) else float(worst[0]),
                "n_admissible": int(adm.sum()), "horizon_s": H * c.dt,
                "d_crit_m": self.dcrit_m, "d_crit_source": self.dcrit_source, "traffic_mode": cfg.traffic_mode,
-               "traffic_warning": bool(np.isfinite(worst[0]) and worst[0] < 0)}
+               "traffic_warning": bool(np.isfinite(worst[0]) and worst[0] < 0),
+               "collision_limit_m": cfg.collision_m + cfg.collision_buffer_m,
+               "proposal_collision_margin_m": None if not np.isfinite(cworst[0]) else float(cworst[0])}
         if not cfg.enabled or adm[0]:
             i, override = 0, False
             reason = "traffic_advisory" if (cfg.enabled and res["traffic_warning"] and cfg.traffic_mode != "enforce") else None
         elif adm.any():
             i = int(np.argmin(np.where(adm, dev, np.inf)))
             override = True
-            reason = "grounding" if not ground_ok[0] else "traffic"
+            reason = "grounding" if not ground_ok[0] else ("collision" if not coll_ok[0] else "traffic")
         else:
-            # nothing admissible: prefer no grounding, then the largest separation margin
-            score = np.where(ground_ok, 0.0, -1e6 + g * 1e4) + np.where(np.isfinite(worst), worst, 1e5)
+            # nothing admissible: prefer no grounding, then the largest short-horizon collision margin, then the
+            # largest long-horizon separation margin
+            cw = np.where(np.isfinite(cworst), np.minimum(cworst, 0.0), 0.0)
+            score = np.where(ground_ok, 0.0, -1e6 + g * 1e4) + 10.0 * cw + np.where(np.isfinite(worst), np.minimum(worst, 1e4), 1e4) * 1e-3
             i = int(np.argmax(score))
             if ground_ok[0] and score[i] - score[0] < cfg.improve_min_m:
                 i = 0
@@ -245,6 +269,7 @@ class Shield:
         res.update({"cog": float(cc[i]), "sog": float(ss[i]), "override": bool(override), "reason": reason,
                     "selected_margin_m": None if not np.isfinite(worst[i]) else float(worst[i]),
                     "selected_ground_step": int(g[i]) if g[i] < H else None,
+                    "selected_collision_margin_m": None if not np.isfinite(cworst[i]) else float(cworst[i]),
                     "best_margin_m": None if not np.isfinite(worst.max()) else float(worst.max()),
                     "no_admissible": bool(not adm.any()),
                     "pred_path": [[float(a), float(b)] for a, b in zip(LA[i], LO[i])]})

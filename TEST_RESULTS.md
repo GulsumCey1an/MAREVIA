@@ -1,5 +1,17 @@
 # TEST_RESULTS (real output only)
 
+## 2026-12-12 (evening) — Final release & critical recovery
+| Check | Result |
+|---|---|
+| `scripts\test.ps1` | **128 passed**; tsc OK; launcher `derle` (vite build) OK; `ALL CHECKS PASSED` |
+| UI E2E (`tools/e2e_ui.py`, real Chrome, external hosts blocked) | **56/56 passed**. Covered: official state machine, every player control, scenario switch during calculation (no stale result after 45 s), tab switch, refresh, 2D/3D same step, CPA/TCPA time-series click-to-seek, risk-event jump, competition centre (20 rows, no 100/100, SHA-256), 1366×768 without overflow, official mode without OSM attribution, 0 external requests |
+| Launcher (`scripts/marevia_launcher.py`, run earlier the same day) | reuse of a healthy instance; stop; port 8000 held by a foreign app → 8001; restart; second concurrent launcher refused; `.bat` rc = 0 |
+| Test split (`cli test --tag final`, 56 passages, 638 s) | AI + shield: 56/56 completed, 0 grounding, 0 physical violations, **3** passages with official collision (< 50 m), 53/56 valid for criteria 1–3, route/time/speed error 90.4 m / 220 s / 0.97 kn, override rate 2.4 %, 60 no-admissible steps. AI raw: 8 collision passages, 48 valid, 83.6 m / 222 s / 0.95 kn. Official baseline: 29 collision passages, 27 valid, 85.1 m / 375 s / 1.33 kn |
+| Open scenarios (`tools/kriterler.py`) | AI + shield: 0 collision / 0 grounding / 0 physical violations on acik_01/02/03; min official separation 73 / 171 / 76 m. Local K1–K3 estimates: 0.34/0.00/1.11, 1.36/3.13/0.81, 0.00/0.00/0.00. AI raw collides on acik_01 and acik_03; baseline collides on acik_03 |
+| Submission (`tools/teslim.py`) | 3 scenarios in 20–27 s each; second run: identical rows, coordinate diff 0.0°; local format check OK; official `kontrol.py` absent (not fabricated); ZIP 76.5 MB, 90 files, testzip OK, root = cikti/ kod/ video/ sunum/; no absolute user paths in the reports |
+| Video (`tools/video_kayit.py`) | acik_01, 99.1 s, 25 FPS, H.264, 1920×1080, 60× visible, 0 external requests (measured with ffmpeg) |
+| Presentation (`tools/sunum_olustur.js`) | 8 slides; skill validator passed; rendered in PowerPoint and inspected |
+
 ## 2026-12-12 — Official compliance upgrade
 | Check | Result |
 |---|---|

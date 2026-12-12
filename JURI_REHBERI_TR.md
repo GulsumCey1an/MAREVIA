@@ -1,5 +1,10 @@
 # MAREVIA — Jüri rehberi (3–5 dakika)
 
+> **Güncel adım adım gösterim:** SON_CIKTI_TR.md §10.
+> - Başlatma: masaüstündeki **MAREVIA** kısayolu.
+> - Yeni öğeler: "▶ Simülasyonu Başlat", CPA/TCPA zaman serisi ve tıklanabilir risk olayları, **🏁 Yarışma Merkezi** (20 kriter, s/e grafikleri, tekrarlanabilirlik).
+> - Resmî mod yalnız yarışma haritasını kullanır (OSM yok).
+
 MAREVIA, İstanbul Boğazı geçişi için **resmî AIS verisinden eğitilmiş** bir yapay zekâ kaptandır. Her 30 saniyede
 rota ve hız önerir. Önerinin önünde deterministik bir güvenlik kalkanı vardır. Sistem tamamen yerel ve
 çevrimdışı çalışır: harici yapay zekâ servisi, internet ya da uzak harita kullanılmaz.

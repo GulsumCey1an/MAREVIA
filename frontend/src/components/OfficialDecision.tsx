@@ -1,4 +1,5 @@
 import type { OfficialRun } from "../api/types";
+import { PHASE_TR, type OfficialSession } from "../officialSession";
 import { fmt, POLICY_TR, REASON_TR } from "../official";
 
 const d180 = (a: number) => ((a + 540) % 360) - 180;
@@ -61,21 +62,26 @@ export function OfficialDecision({ run, step }: { run: OfficialRun; step: number
   );
 }
 
-export function OfficialPlayer({ run, step, setStep, playing, setPlaying, speed, setSpeed, pause }: {
-  run: OfficialRun; step: number; setStep: (n: number) => void; playing: boolean; setPlaying: (b: boolean) => void;
-  speed: number; setSpeed: (n: number) => void; pause: string;
-}) {
-  const n = run.trajectory.length;
+export function OfficialPlayer({ sess }: { sess: OfficialSession }) {
+  const run = sess.run;
+  const n = run?.trajectory.length ?? 0;
+  const step = sess.step;
+  const busy = sess.phase === "calculating" || sess.phase === "loading";
+  const playing = sess.phase === "playing";
+  const canPlay = !!run && !playing;
   return (
-    <div className="simctl official-player">
-      <button onClick={() => setStep(0)} title="Başa dön">⏮</button>
-      <button onClick={() => setStep(Math.max(0, step - 1))} title="Bir adım geri">◀</button>
-      <button className="primary" onClick={() => setPlaying(!playing)} disabled={step >= n - 1 && !playing}>{playing ? "❚❚" : "▶"}</button>
-      <button onClick={() => setStep(Math.min(n - 1, step + 1))} title="Bir adım ileri">▶|</button>
-      <input type="range" min={0} max={n - 1} value={step} onChange={(e) => setStep(+e.target.value)} style={{ flex: 1 }} />
-      <span className="mono small">{step}/{n - 1} · t={run.trajectory[step]?.t ?? 0} s</span>
-      <div className="seg">{[1, 5, 10, 30].map((s) => <button key={s} className={speed === s ? "on" : ""} onClick={() => setSpeed(s)} title="Oynatma hızı (simülasyon saniyesi / gerçek saniye)">{s}×</button>)}</div>
-      <span className={`tag ${playing ? "tag-complete" : "tag-partial"}`} title="Oynatma durumu ve duraklama nedeni">{playing ? `OYNATILIYOR ${speed}×` : pause}</span>
+    <div className="simctl official-player" data-phase={sess.phase}>
+      <button className="primary" onClick={sess.start} disabled={!sess.selected || busy} title="Seçili senaryoyu hesapla (bitince otomatik oynatılır)">⚙ Başlat</button>
+      <button onClick={sess.play} disabled={!canPlay} title={sess.phase === "paused" ? "Devam et" : "Oynat"}>{sess.phase === "paused" ? "▶ Devam" : "▶ Oynat"}</button>
+      <button onClick={() => sess.pause()} disabled={!playing} title="Duraklat">❚❚ Duraklat</button>
+      <button onClick={sess.stop} disabled={!run} title="Durdur ve başa al">■ Durdur</button>
+      <button onClick={sess.reset} disabled={busy} title="Sonucu kapat, başlangıç konumuna dön">↺ Sıfırla</button>
+      <button onClick={() => sess.stepTo(step - 1)} disabled={!run || step <= 0} title="Bir adım geri (30 s)">◀</button>
+      <button onClick={() => sess.stepTo(step + 1)} disabled={!run || step >= n - 1} title="Bir adım ileri (30 s)">▶|</button>
+      <input type="range" min={0} max={Math.max(0, n - 1)} value={step} disabled={!run} onChange={(e) => sess.stepTo(+e.target.value)} style={{ flex: 1, minWidth: 80 }} aria-label="Zaman çizelgesi" />
+      <span className="mono small">{run ? `${step}/${n - 1} · t=${run.trajectory[step]?.t ?? 0} s` : "—"}</span>
+      <div className="seg">{[1, 5, 10, 30, 60].map((x) => <button key={x} className={sess.speed === x ? "on" : ""} onClick={() => sess.setSpeed(x)} title="Oynatma hızı (simülasyon saniyesi / gerçek saniye)">{x}×</button>)}</div>
+      <span className={`tag phase-tag phase-${sess.phase}`} title={sess.message}>{PHASE_TR[sess.phase]}{playing ? ` ${sess.speed}×` : ""}{busy && sess.progress ? ` · ${sess.progress}` : ""}</span>
     </div>
   );
 }

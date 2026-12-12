@@ -1,5 +1,18 @@
 # MAREVIA — Kullanım Kılavuzu (P3, v0.3.0)
 
+> **Hızlı başlangıç (güncel):**
+> - Masaüstündeki **MAREVIA** kısayoluna ya da proje klasöründeki `MAREVIA_BASLAT.bat` dosyasına çift tıklayın.
+>   Tarayıcı, sistem hazır olunca kendisi açılır.
+> - Diğer komutlar: durdurma `MAREVIA_DURDUR.bat`, yeniden başlatma `MAREVIA_YENIDEN_BASLAT.bat`, testler `MAREVIA_TEST.bat`,
+>   final paketi `MAREVIA_FINAL_TESLIM.bat`.
+> - Resmî Senaryolar ekranında akış şöyledir: senaryo → politika → **▶ Simülasyonu Başlat**. Hesaplama bitince sonuç
+>   kendisi oynar.
+> - Oynatıcı düğmeleri: Başlat, Oynat/Devam, Duraklat, Durdur, Sıfırla, ◀ / ▶|, kaydırıcı ve hız (1–60×).
+> - Sağdaki **CPA / TCPA zaman serisi** grafiğine ya da bir risk olayına tıklarsanız oynatıcı o adıma gider.
+> - Üst çubuktaki **🏁 Yarışma Merkezi** şunları gösterir: 20 kriter, yerel puan tahminleri, s/e grafikleri, model
+>   karşılaştırması, teslim durumu ve tekrarlanabilirlik.
+> - Yarın yapılacaklar: SON_CIKTI_TR.md §8–§9.
+
 > Yarışma prototipidir. **Sertifikalı bir seyir sistemi değildir.** Tarihsel AIS kayıtları **canlı trafik değildir.**
 
 ## 0. Resmî Senaryolar (yarışma) — önce burası

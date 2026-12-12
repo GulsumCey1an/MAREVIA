@@ -5,8 +5,8 @@ Loop per adim_sn step (all limits read from the scenario):
  2. causal features  3. trained policy proposal (raw output logged)
  4. physical limits (course change, speed change, sog min/max) + safety shield
  5. apply final action, advance with the OFFICIAL `ilerlet`  6. record  7. stop at cikis_enlemi or max_sure_sn
-Policies: "ai" (trained model + shield), "ai_raw" (trained model, physical limits only), "baseline" (unassisted:
-pure pursuit of the official reference axis at the start speed, no traffic awareness, no ML), "recorded"
+Policies: "ai" (trained model + shield), "ai_raw" (trained model, physical limits only), "baseline" (official
+baseline from the rules text: 9.1 kn, course = axis direction - atan(e/300 m), physical limits, no traffic), "recorded"
 (gercek_iz resampled to the step; evaluation only, absent in final scenarios).
 All metrics except the official grounding count are UNOFFICIAL (the rules document with the official scoring /
 CPA definition / submission schema was not supplied).
@@ -28,6 +28,7 @@ from .features import KNOT, MAX_AGE_S, extrapolate_targets, own_features, traffi
 from .geo import Axis, forbidden_raster, wrap180
 from .model import Policy, load_policy
 from .package import get_package
+from .rules import BASELINE_E_SCALE_M, BASELINE_SOG_KN, OfficialTraffic, iz_from_trajectory, safety_report
 from .safety import Shield, ShieldConfig, Targets, clip_action
 from .scenario import CausalTraffic, Scenario, load_scenario
 
@@ -111,7 +112,7 @@ def cpa_linear(ox, oy, ocog, osog, tg: Targets):
 
 
 def run_scenario(sc: Scenario, policy: str = "ai", model: Policy | None = None, shield_cfg: ShieldConfig | None = None,
-                 record_frames: bool = True, frame_radius_m: float = 3704.0) -> dict:
+                 record_frames: bool = True, frame_radius_m: float = 3704.0, progress=None) -> dict:
     if policy not in POLICIES:
         raise ValueError(policy)
     pkg = get_package()
@@ -141,6 +142,8 @@ def run_scenario(sc: Scenario, policy: str = "ai", model: Policy | None = None, 
     rows, frames, lat_ms = [], [], []
     t, status = 0.0, "running"
     while True:
+        if progress is not None:   # may raise to cancel (UI job)
+            progress(t, t_max)
         t_abs = sc.t0 + t
         snap = traffic.snapshot(t_abs)
         tg = _targets(ctx, snap)
@@ -165,10 +168,10 @@ def run_scenario(sc: Scenario, policy: str = "ai", model: Policy | None = None, 
             else:
                 new_c, new_s = pc_, ps_
         elif policy == "baseline":
-            look = (3.0 * (ctx.L if np.isfinite(ctx.L) else 150.0)) + 200.0
-            alat, alon = _axis_point(axis, float(S[0]) + look)
-            az, _, _ = GEOD.inv(lon, lat, alon, alat)
-            new_c, new_s = clip_action(cog, sog, az % 360.0, base_sog, sc.phys)
+            # official baseline (rules text): target 9.1 kn, course = axis direction - atan(e / 300 m),
+            # physical limits, no traffic awareness, no ML
+            tgt_c = (float(Hd[0]) - np.degrees(np.arctan(float(E[0]) / BASELINE_E_SCALE_M))) % 360.0
+            new_c, new_s = clip_action(cog, sog, tgt_c, BASELINE_SOG_KN, sc.phys)
             new_c, new_s = float(new_c), float(new_s)
         else:  # recorded: positions of gercek_iz interpolated at the step grid (evaluation only)
             # Linear interpolation across the whole record. A bracket gap longer than the training limit (90 s) is
@@ -233,6 +236,16 @@ def run_scenario(sc: Scenario, policy: str = "ai", model: Policy | None = None, 
            "trajectory": traj.replace({np.nan: None}).to_dict("records"), "frames": frames if record_frames else None,
            "latency_ms": {"mean": float(np.mean(lat_ms)), "p95": float(np.percentile(lat_ms, 95)), "max": float(np.max(lat_ms))}}
     res["metrics"] = evaluate(sc, traj, traffic, ctx, status, res)
+    # official-rules block (rules text 2026-12-12): submission track, official CPA table, 50 m collision, limits
+    iz = iz_from_trajectory(res, sc)
+    rep = safety_report(sc, iz, pkg.hk, OfficialTraffic(sc.raw["trafik"], pkg.ilerlet,
+                                                         float(sc.cpa_cfg.get("kayit_yasi_max_sn", 180.0))))
+    cpa_df, min_sep = rep.pop("_cpa"), rep.pop("_min_sep")
+    res["metrics"]["official_rules"] = rep
+    res["iz"] = iz.to_dict("records")
+    res["cpa"] = cpa_df.to_dict("records")
+    for k, row in enumerate(res["trajectory"]):
+        row["official_min_sep_m"] = float(min_sep[k]) if k < len(min_sep) and np.isfinite(min_sep[k]) else None
     return res
 
 

@@ -3,6 +3,8 @@ so the demo runs as a single offline process."""
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import platform
 import tempfile
 import threading
@@ -91,7 +93,13 @@ def create_app(s: Settings | None = None) -> FastAPI:
         for name in ("official", "uploads", "derived", "logs"):
             d = getattr(s, f"{name}_dir")
             dirs[name] = d.exists() and d.is_dir()
-        return {"status": "ok", "version": __version__, "config_version": CONFIG_VERSION,
+        bj = REPO_ROOT / "frontend" / "dist" / "build.json"
+        try:
+            fb = json.loads(bj.read_text(encoding="utf-8")).get("fp") if bj.exists() else None
+        except (OSError, ValueError):
+            fb = None
+        return {"status": "ok", "app": "MAREVIA", "root": str(REPO_ROOT), "pid": os.getpid(), "frontend_build": fb,
+                "version": __version__, "config_version": CONFIG_VERSION,
                 "python": platform.python_version(), "dirs": dirs,
                 "session": state["session"].spec.session_id if state["session"] else None,
                 "session_mode": state["session"].spec.mode if state["session"] else None,
@@ -257,6 +265,15 @@ def create_app(s: Settings | None = None) -> FastAPI:
     register_official(app, s, state)
 
     dist = REPO_ROOT / "frontend" / "dist"
+
+    @app.middleware("http")
+    async def no_stale_dashboard(request, call_next):
+        # index.html / API must never be served from browser cache (stale dashboards); hashed /assets/* may be cached
+        resp = await call_next(request)
+        if not request.url.path.startswith("/assets/"):
+            resp.headers["Cache-Control"] = "no-store"
+        return resp
+
     if dist.exists():
         app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")
     return app

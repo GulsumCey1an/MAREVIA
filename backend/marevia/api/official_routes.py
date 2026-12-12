@@ -101,6 +101,51 @@ def register_official(app: FastAPI, s: Settings, state: dict) -> None:
                            "layers": {k: {"type": "FeatureCollection", "features": v} for k, v in L.items()}}
         return cache["ml"]
 
+    @app.get("/api/officialpkg/local")
+    def official_local(lat: float, lon: float, radius_m: float = 7000):
+        """Official ENC land (LNDARE) + bridges (BRIDGE) clipped around a point, local ENU metres — 3D view.
+        Competition data only (no OSM)."""
+        import numpy as np
+        from shapely.geometry import box as sbox, shape
+        from shapely.ops import unary_union
+        from ..core.geo import LocalProjection
+        pkg = pkg_or_404()
+        if "geoms" not in cache:
+            gj = pkg.map_geojson()
+            def g(n):
+                return [shape(f["geometry"]) for f in gj["features"] if f["properties"].get("nesne") == n]
+            land = [x for x in g("LNDARE") if x.geom_type in ("Polygon", "MultiPolygon")]
+            # bridge lines get a ~12 m display width (3D drawing only; never used for safety checks)
+            br = [x if x.geom_type in ("Polygon", "MultiPolygon") else x.buffer(0.00011) for x in g("BRIDGE")]
+            cache["geoms"] = (unary_union(land) if land else None, unary_union(br) if br else None)
+        land, br = cache["geoms"]
+        radius_m = min(max(radius_m, 500.0), 15000.0)
+        k = float(np.cos(np.radians(lat)))
+        dlat, dlon = radius_m / 111_320, radius_m / (111_320 * k)
+        win = sbox(lon - dlon, lat - dlat, lon + dlon, lat + dlat)
+        proj = LocalProjection(lat, lon)
+
+        def polys(g):
+            out = []
+            if g is None:
+                return out
+            c = g.intersection(win)
+            for p in getattr(c, "geoms", [c]):
+                if p.is_empty or p.geom_type != "Polygon":
+                    continue
+                ex = np.asarray(p.exterior.coords)
+                x, y = proj.to_xy(ex[:, 1], ex[:, 0])
+                holes = []
+                for h in p.interiors:
+                    hh = np.asarray(h.coords)
+                    hx, hy = proj.to_xy(hh[:, 1], hh[:, 0])
+                    holes.append(np.column_stack([np.round(hx, 1), np.round(hy, 1)]).tolist())
+                out.append({"outer": np.column_stack([np.round(x, 1), np.round(y, 1)]).tolist(), "holes": holes})
+            return out
+
+        return {"lat": lat, "lon": lon, "radius_m": radius_m, "polygons": polys(land), "bridges": polys(br),
+                "source": "Resmî ENC haritası (LNDARE/BRIDGE)"}
+
     @app.get("/api/officialpkg/axis")
     def axis():
         pkg = pkg_or_404()
@@ -148,8 +193,10 @@ def register_official(app: FastAPI, s: Settings, state: dict) -> None:
         rk = _run_key(req.scenario, req.policy)
 
         def work(progress):
-            progress("simülasyon çalışıyor")
-            r = run_file(idx[req.scenario], req.policy)
+            progress("senaryo yükleniyor")
+            r = run_file(idx[req.scenario], req.policy,
+                         progress=lambda t, tm: progress(f"hesaplanıyor · t={t:.0f} s / en çok {tm:.0f} s"))
+            progress("sonuç kaydediliyor")
             runs[rk] = r
             d = ml / "runs"
             d.mkdir(parents=True, exist_ok=True)
@@ -180,6 +227,50 @@ def register_official(app: FastAPI, s: Settings, state: dict) -> None:
             out.append({"scenario": r["scenario"]["senaryo_id"], "policy": r["policy"], "status": r["status"],
                         "metrics": r["metrics"], "model": r.get("model"), "file": p.name})
         return out
+
+    @app.get("/api/officialpkg/merkez")
+    def merkez():
+        """Competition centre: local criteria estimates, submission status, reproducibility (real files only)."""
+        def rj(p: Path):
+            try:
+                return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+            except (OSError, ValueError):
+                return None
+        teslim_dir = s.derived_dir / "teslim"
+        ozet = rj(teslim_dir / "MAREVIA" / "cikti" / "rapor" / "teslim_ozeti.json")
+        kontrol = teslim_dir / "MAREVIA" / "cikti" / "kontrol_raporu.txt"
+        yerel = teslim_dir / "MAREVIA" / "cikti" / "rapor" / "yerel_bicim_denetimi.txt"
+        z = teslim_dir / "MAREVIA.zip"
+        sel = rj(ml / "models" / "selected.json")
+        models = []
+        for mp in sorted((ml / "models").glob("policy_*.json")):
+            m = rj(mp) or {}
+            models.append({"name": m.get("name"), "algo": m.get("algo"), "variant": m.get("variant"), "val": m.get("val"),
+                           "val_persistence": m.get("val_persistence"), "closed_loop_val": m.get("closed_loop_val"),
+                           "fit_s": m.get("fit_s"), "infer_ms_batch15": m.get("infer_ms_batch15"),
+                           "sha256": m.get("artifact_sha256"), "seed": m.get("seed")})
+        ds = sorted(ml.glob("dataset_*.json"))
+        dsj = rj(ds[-1]) if ds else None
+        evals = {p.name[:-9]: rj(p) for p in sorted((ml / "eval").glob("*_agg.json"))}
+        return {
+            "kriterler": rj(ml / "kriterler" / "kriterler.json"),
+            "teslim": {"ozet": ozet, "zip_var": z.exists(), "zip_mb": round(z.stat().st_size / 1e6, 1) if z.exists() else None,
+                       "kontrol_raporu": kontrol.read_text(encoding="utf-8", errors="replace")[:4000] if kontrol.exists() else None,
+                       "yerel_denetim": yerel.read_text(encoding="utf-8", errors="replace")[:4000] if yerel.exists() else None},
+            "modeller": models, "secili": sel and {k: sel.get(k) for k in ("name", "selected_by")},
+            "veri_seti": dsj and {k: v for k, v in dsj.items() if k not in ("fingerprint",)},
+            "degerlendirmeler": evals,
+        }
+
+    @app.get("/api/officialpkg/kriterler/{name}")
+    def kriter_png(name: str):
+        from fastapi.responses import FileResponse
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+_kriterler\.png", name):
+            raise HTTPException(404, "not found")
+        p = ml / "kriterler" / name
+        if not p.exists():
+            raise HTTPException(404, "not found")
+        return FileResponse(p, media_type="image/png")
 
     @app.get("/api/officialpkg/model")
     def model():

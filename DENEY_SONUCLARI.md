@@ -1,5 +1,19 @@
 # MAREVIA — Deney sonuçları (resmî senaryo kaptanı)
 
+> **Güncel (2026-12-12 akşamı):** Resmî kurallar metniyle yeniden değerlendirildi. Kalkan v4, resmî 50 m çarpışma
+> kısıtını uygular (50 m + 30 m VARSAYIM payı, 4 adım).
+>
+> Görülmemiş test kümesi (56 geçiş):
+>
+> | Politika | Çarpışmalı geçiş | 1–3 için geçerli | Rota / zaman / hız hatası |
+> |---|---|---|---|
+> | AI + kalkan | 3 | 53 | 90,4 m / 220 s / 0,97 kn |
+> | Kalkansız AI | 8 | 48 | 83,6 m / 222 s / 0,95 kn |
+> | Resmî temel çizgi | 29 | 27 | 85,1 m / 375 s / 1,33 kn |
+>
+> Açık senaryolarda AI + kalkan: 0 çarpışma, 0 karaya oturma, 0 fizik ihlali. Ayrıntı ve yerel K1–K3 tahminleri:
+> **SON_CIKTI_TR.md** §3–§4. Aşağıdaki eski bölümler kalkan v3 (danışma) dönemine aittir.
+
 Tarih: 2026-12-12. Model: `policy_et_delta` (SHA-256 `d430272a…57ae`). Kalkan: v3, trafik danışma modu, d_crit 79.6 m.
 Tüm sayılar `python -m marevia.official.cli …` çıktılarından kopyalanmıştır.
 Ham dosyalar `data/derived/official_ml/{eval,open_scenarios}/` altındadır (repoya eklenmez).

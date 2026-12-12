@@ -313,3 +313,122 @@ def test_official_api(tmp_path):
     assert c.post("/api/officialpkg/run", json={"scenario": "nope", "policy": "ai"}).status_code == 404
     off = c.get("/api/officialpkg/offline").json()
     assert any(ch["check"].startswith("official package") and ch["ok"] for ch in off["checks"])
+    # 3D land/bridges from the official ENC only (no OSM), in local metres around the point
+    loc = c.get("/api/officialpkg/local?lat=41.04&lon=29.0&radius_m=5000").json()
+    assert "ENC" in loc["source"] and "OSM" not in loc["source"]
+    assert loc["polygons"] and all(abs(x) <= 5100 and abs(y) <= 5100 for p in loc["polygons"] for x, y in p["outer"])
+    assert "bridges" in loc
+    mz = c.get("/api/officialpkg/merkez").json()
+    assert set(mz) >= {"kriterler", "teslim", "modeller", "secili", "degerlendirmeler"}
+    assert c.get("/api/officialpkg/kriterler/..%2Fsecret.png").status_code == 404
+
+
+# ---------------- official rules (rules text 2026-12-12) ----------------
+def _ot(records, pkg):
+    from marevia.official.rules import OfficialTraffic
+    return OfficialTraffic(records, pkg.ilerlet)
+
+
+def _rec(tid, ts, lat=41.1, lon=29.05, sog=10.0, cog=0.0):
+    return {"track_id": tid, "ts": ts, "lat": lat, "lon": lon, "sog": sog, "cog": cog}
+
+
+def test_official_traffic_window_boundaries_and_duplicates(pkg):
+    ot = _ot([_rec(1, 820), _rec(2, 819), _rec(3, 1000), _rec(4, 1001),
+              _rec(5, 900, lat=41.10), _rec(5, 900, lat=41.11)], pkg)       # duplicate ts: last occurrence wins
+    s = ot.at(1000.0).set_index("track_id")
+    assert set(s.index) == {1, 3, 5}                 # ts=820 (T-180) included, 819 excluded, 1001 is future
+    assert s.loc[5, "lat"] == 41.11
+    # propagation with the official ilerlet from ts to T
+    la, lo = pkg.ilerlet(41.1, 29.05, 0.0, 10.0, 180.0)
+    assert abs(s.loc[1, "plat"] - la) < 1e-12 and abs(s.loc[1, "plon"] - lo) < 1e-12
+
+
+def test_official_traffic_invalid_selected_record_excludes_vessel(pkg):
+    ot = _ot([_rec(1, 900), _rec(1, 950, sog=102.3), _rec(2, 900), _rec(2, 950, cog=360.0),
+              _rec(3, 900), _rec(3, 950, sog=None), _rec(4, 950, lat=91.0), _rec(4, 940)], pkg)
+    s = ot.at(1000.0)
+    # 1,2,3: the LATEST record is invalid -> vessel excluded (no fallback to older record); 4: invalid lat dropped first
+    assert set(s.track_id) == {4} and float(s.ts.iloc[0]) == 940
+
+
+def test_official_cpa_tcpa_edge_cases():
+    from marevia.official.rules import cpa_tcpa, NM_M
+    # stationary relative velocity: same course/speed -> TCPA 0, CPA = |r|
+    rng, cpa, tcpa = cpa_tcpa(41.0, 29.0, 10.0, 8.0, [41.01], [29.0], [10.0], [8.0])
+    assert tcpa[0] == 0.0 and abs(cpa[0] - rng[0] / NM_M) < 1e-12
+    # both stopped
+    _, cpa, tcpa = cpa_tcpa(41.0, 29.0, 0.0, 0.0, [41.0], [29.01], [0.0], [0.0])
+    assert tcpa[0] == 0.0
+    # head-on: target 1 nm north heading south at 10 kn, own north at 10 kn -> TCPA = 1852/(20 kn), CPA ~ 0
+    dlat = np.degrees(1852.0 / 6371008.8)
+    _, cpa, tcpa = cpa_tcpa(41.0, 29.0, 0.0, 10.0, [41.0 + dlat], [29.0], [180.0], [10.0])
+    assert abs(tcpa[0] - 1852.0 / (20 * 1852 / 3600)) < 1e-6 and cpa[0] < 1e-9
+    # opening: target astern moving away -> negative TCPA preserved, CPA = current range
+    rng, cpa, tcpa = cpa_tcpa(41.0, 29.0, 0.0, 10.0, [41.0 - dlat], [29.0], [180.0], [10.0])
+    assert tcpa[0] < 0 and abs(cpa[0] - rng[0] / 1852.0) < 1e-12
+
+
+def test_submission_track_step0_termination_and_cpa_rows(raw01, pkg):
+    from marevia.official.runner import run_scenario
+    from marevia.official.scenario import parse_scenario
+    sc = parse_scenario(raw01)
+    r = run_scenario(sc, "baseline", record_frames=False)
+    iz = pd.DataFrame(r["iz"])
+    st = raw01["baslangic"]
+    assert iz.t.iloc[0] == 0 and iz.lat.iloc[0] == st["lat"] and iz.lon.iloc[0] == st["lon"]
+    assert iz.cog.iloc[0] == st["cog"] and iz.sog.iloc[0] == st["sog"]
+    assert (iz.lat >= raw01["bitis"]["cikis_enlemi"]).sum() == 1 and iz.lat.iloc[-1] >= raw01["bitis"]["cikis_enlemi"]
+    o = r["metrics"]["official_rules"]
+    assert o["step0_matches_baslangic"] and o["termination_ok"] and sum(o["physical_violations"].values()) == 0
+    cpa = pd.DataFrame(r["cpa"])
+    assert (cpa.ts == iz.ts.iloc[0]).any()          # step 0 included
+    # each step's position follows from the previous one with the official ilerlet and the row's course/speed
+    la, lo = pkg.ilerlet(iz.lat.iloc[0], iz.lon.iloc[0], iz.cog.iloc[1], iz.sog.iloc[1], raw01["adim_sn"])
+    assert abs(la - iz.lat.iloc[1]) < 1e-9 and abs(lo - iz.lon.iloc[1]) < 1e-9
+
+
+def test_relative_timestamps_final_format(raw01):
+    """Final scenarios: t0_ts = 0 and all ts relative. Results must equal the Unix-time run shifted by t0."""
+    from marevia.official.runner import run_scenario
+    from marevia.official.scenario import parse_scenario
+    a = _short(raw01, 600)
+    t0 = a["t0_ts"]
+    b = copy.deepcopy(a)
+    b["t0_ts"] = 0
+    b["baslangic"]["ts"] = 0
+    for k in ("gecmis", "trafik", "gercek_iz"):
+        for rec in b.get(k, []):
+            if "ts" in rec:
+                rec["ts"] = rec["ts"] - t0
+    ra, rb = (run_scenario(parse_scenario(x), "baseline", record_frames=False) for x in (a, b))
+    ia, ib = pd.DataFrame(ra["iz"]), pd.DataFrame(rb["iz"])
+    assert len(ia) == len(ib) and np.allclose(ia[["lat", "lon"]], ib[["lat", "lon"]], atol=1e-9)
+    assert (ib.ts == ib.t).all()
+    ca, cb = pd.DataFrame(ra["cpa"]), pd.DataFrame(rb["cpa"])
+    assert len(ca) == len(cb) and np.allclose(ca.cpa_nm, cb.cpa_nm, atol=1e-9)
+
+
+def test_official_baseline_definition(raw01):
+    from marevia.official.runner import run_scenario
+    from marevia.official.scenario import parse_scenario
+    r = run_scenario(parse_scenario(_short(raw01, 3000)), "baseline", record_frames=False)
+    sog = pd.DataFrame(r["iz"]).sog.to_numpy()
+    assert abs(sog[-1] - 9.1) < 1e-9            # converges to the official 9.1 kn target within the speed limits
+
+
+def test_imitation_first_arrival_ignores_backward_motion():
+    from marevia.official.rules import first_arrival
+    s = np.array([0, 100, 250, 200, 300, 400.0])
+    t = np.array([0, 10, 25, 30, 40, 50.0])
+    out = first_arrival(s, {"t": t}, np.array([100.0, 200, 300]))
+    assert np.allclose(out["t"], [10, 10 + 15 * (100 / 150), 40])
+
+
+def test_criteria_score_formula_and_invalidation():
+    from marevia.official.rules import criteria_1_3
+    c = criteria_1_3({"route_m": 20, "time_s": 60, "speed_kn": 0.1}, {"route_m": 10, "time_s": 120, "speed_kn": 0.1}, True)
+    assert c["1_rota"] == round(5 * (1 - 20 / 25), 3)      # floor 25 m applies
+    assert c["2_zaman"] == round(5 * (1 - 60 / 120), 3)
+    assert c["3_hiz"] == round(5 * (1 - 0.1 / 0.2), 3)
+    assert criteria_1_3({"route_m": 1, "time_s": 1, "speed_kn": 0}, {"route_m": 10, "time_s": 120, "speed_kn": 1}, False)["1_rota"] == 0.0

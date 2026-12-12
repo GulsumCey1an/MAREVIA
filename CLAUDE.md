@@ -15,3 +15,8 @@ Follow @AGENTS.md (all rules apply). Session continuity: read PROJECT_STATUS.md,
 - Real AI-vs-baseline eval: `backend/tools/eval_counterfactual.py` (12 transits ≈ 15 min with 4 workers). E2E UI: `backend/tools/e2e_ui.py`.
 - Official scenarios: `backend/marevia/official/` + `python -m marevia.official.cli`. Results: DENEY_SONUCLARI.md, MODEL_CARD.md;
   traceability RESMI_GEREKSINIM_KONTROLU.md (rules document NOT supplied). `cli test` ≈ 17 min, `cli open` ≈ 3 min.
+- 2026-12-12 evening: the official rules TEXT was supplied (supersedes "rules document NOT supplied"; PDF not on disk).
+  - Implementation: `official/rules.py`. Shield v4 enforces the 50 m collision rule.
+  - Launcher: `scripts/marevia_launcher.py` + root `MAREVIA_*.bat`.
+  - Submission: `backend/tools/teslim.py`. Video: `tools/video_kayit.py`. Slides: `tools/sunum_olustur.js`. Local K1–K3: `tools/kriterler.py`.
+  - Final summary: SON_CIKTI_TR.md. Deadline per rules text: 17:30.

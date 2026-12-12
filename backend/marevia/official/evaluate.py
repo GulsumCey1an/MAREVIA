@@ -24,6 +24,10 @@ def _summ(res: dict) -> dict:
     for k in ("shield_overrides", "shield_override_rate", "no_admissible_steps", "critical_risk_events", "critical_risk_steps"):
         if k in u:
             out[k] = u[k]
+    o = res["metrics"].get("official_rules")
+    if o:
+        out.update({"off_coll_steps": o["collision_steps"], "off_min_sep_m": o["min_official_separation_m"],
+                    "off_phys": sum(o["physical_violations"].values()), "off_valid": o["valid_for_criteria_1_3"]})
     return out
 
 
@@ -47,7 +51,14 @@ def _work(args):
         for pol, mn in policies:
             t = time.time()
             r = run_scenario(sc, pol, model=models.get(mn), record_frames=False)
-            rows.append({"passage_id": pid, "policy": pol, "model": mn, "wall_s": round(time.time() - t, 1), **_summ(r)})
+            row = {"passage_id": pid, "policy": pol, "model": mn, "wall_s": round(time.time() - t, 1), **_summ(r)}
+            rec = sc.recorded
+            if rec is not None and len(rec) > 2 and pol != "recorded":
+                from .geo import Axis
+                from .rules import imitation_errors
+                ie = imitation_errors(Axis(pkg), pd.DataFrame(r["iz"]), rec, sc.t0)
+                row.update({"im_route_m": ie["route_m"], "im_time_s": ie["time_s"], "im_speed_kn": ie["speed_kn"]})
+            rows.append(row)
     return rows
 
 
@@ -74,6 +85,14 @@ def aggregate(df: pd.DataFrame) -> pd.DataFrame:
         "min_sep_median_m": g.min_actual_separation_m.median(), "mean_abs_e_m": g.mean_abs_e_m.mean(),
         "max_abs_e_m_p90": g.max_abs_e_m.quantile(0.9), "dur_ratio_median": g.dur_ratio.median(),
         "mean_abs_dcog": g.mean_abs_dcog_deg.mean(), "phys_viol": g.phys_viol.sum(), "latency_ms": g.latency_ms_mean.mean()})
+    if "off_coll_steps" in d:
+        agg["off_coll_steps"] = g.off_coll_steps.sum()
+        agg["off_coll_passages"] = g.off_coll_steps.apply(lambda x: int((x > 0).sum()))
+        agg["off_min_sep_p05_m"] = g.off_min_sep_m.quantile(0.05)
+        agg["off_valid_passages"] = g.off_valid.apply(lambda x: int(x.fillna(False).astype(bool).sum()))
+    for k in ("im_route_m", "im_time_s", "im_speed_kn"):
+        if k in d:
+            agg[k] = g[k].mean()
     if "shield_override_rate" in d:
         agg["override_rate"] = g.shield_override_rate.mean()
         agg["no_admissible_steps"] = g.no_admissible_steps.sum()

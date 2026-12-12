@@ -14,9 +14,9 @@ export const MODE_LABEL: Record<string, [string, string]> = {
   official_scenario: ["RESMİ SENARYO", "Resmî yarışma senaryosu: 30 s adımlar, resmî ilerletme fonksiyonu ve resmî harita; trafik dosyadaki kayıtlardır (tepkisiz)"],
 };
 
-export function TopBar({ health, healthErr, frame, origins, info, ui, setUi, onHelp, extra }: {
+export function TopBar({ health, healthErr, frame, origins, info, ui, setUi, onHelp, onCenter, extra }: {
   health: Health | null; healthErr: string | null; frame: VizFrame | null; origins: Set<DataOrigin>; info?: SessionInfo | null;
-  ui: UiMode; setUi: (u: UiMode) => void; onHelp: () => void; extra?: [string, string] | null;
+  ui: UiMode; setUi: (u: UiMode) => void; onHelp: () => void; onCenter?: () => void; extra?: [string, string] | null;
 }) {
   const mode = info?.mode ?? frame?.mode;
   const ml = mode ? MODE_LABEL[mode] : null;
@@ -42,6 +42,7 @@ export function TopBar({ health, healthErr, frame, origins, info, ui, setUi, onH
           <button className={ui === "jury" ? "on" : ""} onClick={() => setUi("jury")}>Jüri</button>
           <button className={ui === "advanced" ? "on" : ""} onClick={() => setUi("advanced")}>Gelişmiş</button>
         </div>
+        {onCenter && <button className="center-btn" onClick={onCenter} title="Yarışma kriterleri (kanıt matrisi), model karşılaştırma, final teslim ve tekrarlanabilirlik">🏁 Yarışma Merkezi</button>}
         <button onClick={onHelp} title="Tüm düğme, kısaltma, metrik ve durumların Türkçe açıklaması">? Yardım</button>
         <div className="kv"><label>{frame?.origin === "official" ? "KAYIT UTC" : "SİM UTC"}</label><b className="mono">{frame ? utcAt(frame.clock.epoch_utc, frame.t) : "—"}</b></div>
         <div className="kv"><label>BACKEND</label>

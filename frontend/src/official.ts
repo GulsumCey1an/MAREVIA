@@ -1,11 +1,11 @@
 // Helpers for the official-scenario view: turn backend run results into the dashboard's VizFrame (no client-side
 // physics or risk math — every number shown comes from the backend run).
-import type { CpaResult, OfficialPolicy, OfficialRun, VesselState, VizFrame } from "./api/types";
+import type { CpaResult, OfficialPolicy, OfficialRun, OfficialScenarioSummary, VesselState, VizFrame } from "./api/types";
 
 export const POLICY_TR: Record<OfficialPolicy, [string, string]> = {
   ai: ["Eğitilmiş AI + güvenlik kalkanı", "Resmî veriden eğitilmiş model rota/hız önerir; deterministik kalkan önerinin ufuk boyunca karaya oturma/kapsam dışı/kritik yaklaşma üretip üretmediğini denetler."],
   ai_raw: ["Eğitilmiş AI (kalkansız)", "Yalnızca eğitilmiş model + fiziksel limitler. Kalkanın etkisini ölçmek için."],
-  baseline: ["Yardımsız temel çizgi", "Model yok, trafik farkındalığı yok: resmî referans ekseni başlangıç hızıyla izlenir."],
+  baseline: ["Yardımsız temel çizgi", "Resmî temel çizgi tanımı: hedef hız 9.1 kn, rota = eksen yönü − atan(e / 300 m), fiziksel limitler; model ve trafik farkındalığı yok."],
   recorded: ["Kayıtlı iz (gercek_iz)", "Gerçek geminin kaydı adım ızgarasına örneklenmiş hali. Yalnızca değerlendirme/karşılaştırma içindir; final senaryolarda bulunmayabilir."],
 };
 
@@ -28,6 +28,10 @@ export function officialFrame(run: OfficialRun, step: number): VizFrame {
     source: "official", quality: run.policy === "recorded" ? "measured" : "simulated", ship_class: "tanker",
   };
   const fr = run.frames?.[Math.min(i, (run.frames?.length ?? 1) - 1)];
+  // official CPA/TCPA (rules definition) for this step when available; same values as cpa_<id>.csv
+  const offCpa = new Map<number, { cpa_nm: number; tcpa_sn: number }>();
+  const tsStep = run.iz?.[i]?.ts;
+  if (tsStep !== undefined) for (const c of run.cpa ?? []) if (c.ts === tsStep) offCpa.set(Number(c.track_id), c);
   const vessels: VesselState[] = [own];
   const cpa: CpaResult[] = [];
   for (const g of fr?.targets ?? []) {
@@ -37,7 +41,9 @@ export function officialFrame(run: OfficialRun, step: number): VizFrame {
       name: `İz ${g.id}`, dims: g.len ? ({ length_m: g.len } as VesselState["dims"]) : null, source: "official", ship_type: g.type,
       quality: g.age_s > 60 ? "stale" : "measured", age_s: g.age_s, track_id: String(g.id),
     });
-    cpa.push({ own_id: "OWN", target_id: id, t: r.t, range_m: g.range_m, bearing_deg: g.bearing_deg ?? 0, cpa_m: g.cpa_m, tcpa_s: g.tcpa_s, diverging: g.tcpa_s < 0 });
+    const oc = offCpa.get(g.id);
+    const cpaM = oc ? oc.cpa_nm * 1852 : g.cpa_m, tcpa = oc ? oc.tcpa_sn : g.tcpa_s;
+    cpa.push({ own_id: "OWN", target_id: id, t: r.t, range_m: g.range_m, bearing_deg: g.bearing_deg ?? 0, cpa_m: cpaM, tcpa_s: tcpa, diverging: tcpa < 0 });
   }
   const label = POLICY_TR[run.policy][0];
   return {
@@ -45,6 +51,22 @@ export function officialFrame(run: OfficialRun, step: number): VizFrame {
     clock: { t: r.t, dt_s: sc.adim_sn, duration_s: sc.bitis.max_sure_sn, speed_factor: 1, status: i >= n - 1 ? "finished" : "paused", epoch_utc: null },
     vessels, cpa, risks: [], decisions: [], captain: null,
     notice: `RESMİ SENARYO ${sc.senaryo_id} · ${label} · trafik senaryo dosyasındaki kayıtlardır (tepkisiz) · her adımda yalnızca o ana kadar gelmiş kayıtlar kullanılır`,
+  };
+}
+
+/** Start-state preview of a selected (not yet computed) scenario: own tanker at baslangic, no traffic shown. */
+export function previewFrame(sc: OfficialScenarioSummary): VizFrame {
+  const b = sc.baslangic;
+  const own: VesselState = {
+    vessel_id: "OWN", t: 0, lat: b.lat, lon: b.lon, sog_kn: b.sog, cog_deg: b.cog, heading_deg: b.cog, is_own_ship: true,
+    name: `${sc.senaryo_id} tanker`, dims: { length_m: sc.gemi.length_m, beam_m: sc.gemi.beam_m, draught_m: sc.gemi.draft_m } as VesselState["dims"],
+    source: "official", quality: "measured", ship_class: "tanker",
+  };
+  return {
+    t: 0, origin: "official", mode: "official_scenario",
+    clock: { t: 0, dt_s: sc.adim_sn, duration_s: sc.bitis.max_sure_sn, speed_factor: 1, status: "paused", epoch_utc: null },
+    vessels: [own], cpa: [], risks: [], decisions: [], captain: null,
+    notice: `RESMİ SENARYO ${sc.senaryo_id} · başlangıç konumu · henüz hesaplanmadı: "Simülasyonu Başlat" ile hesaplayın`,
   };
 }
 

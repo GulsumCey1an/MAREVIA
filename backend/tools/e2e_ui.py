@@ -8,13 +8,14 @@ Usage (from backend/): python tools/e2e_ui.py [out_dir]
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-URL = "http://127.0.0.1:8000"
+URL = os.environ.get("MAREVIA_URL", "http://127.0.0.1:8000").rstrip("/")
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(".")
 results: list[dict] = []
 
@@ -44,8 +45,9 @@ def main() -> int:
         pg.goto(URL)
         pg.wait_for_selector(".topbar", timeout=20000)
         check("app loads offline (external requests blocked)", True, f"{time.time() - t0:.1f}s")
-        pg.wait_for_selector("text=Görsel kıyı altlığı (OSM)", timeout=20000)
-        check("offline OSM basemap rendered", True)
+        # default workspace = official scenarios: competition ENC map only, no OSM attribution
+        pg.wait_for_selector("text=RESMİ ENC HARİTASI", timeout=20000)
+        check("official workspace uses ENC map, no OSM attribution", pg.locator("text=OpenStreetMap katkıcıları").count() == 0)
         check("default jury mode", pg.locator(".status .seg button.on").inner_text() == "Jüri")
         check("default tab is Resmî Senaryolar", pg.locator(".tabs button.on").inner_text() == "Resmî Senaryolar")
         # help
@@ -53,24 +55,106 @@ def main() -> int:
         check("help modal explains CPA", pg.locator(".modal >> text=En yakın geçiş mesafesi").count() > 0)
         check("help modal has official-scenario section", pg.locator(".modal >> text=Resmî Senaryolar (yarışma)").count() > 0)
         pg.click("text=Kapat ✕")
-        # official scenarios: list, run baseline (fast, deterministic), open in player
+        # ---------------- official workspace: state machine, every control, stale responses ----------------
+        ph = lambda: pg.locator(".official-player").get_attribute("data-phase")
+        def wait_phase(want, timeout_s=180):
+            t1 = time.time()
+            while time.time() - t1 < timeout_s:
+                if ph() in want:
+                    return True
+                pg.wait_for_timeout(250)
+            return False
+        step_txt = lambda: pg.locator(".official-player .mono").inner_text()
         pg.wait_for_selector(".sc-list .sc-item", timeout=20000)
         n_sc = pg.locator(".sc-list .sc-item").count()
         check("official scenario list loaded", n_sc >= 3, f"{n_sc} scenarios")
-        pg.locator(".sc-list .sc-item").first.click()
-        pg.locator(".seg.col button", has_text="temel çizgi").first.click()
-        pg.click("text=Senaryoyu çalıştır")
-        pg.wait_for_selector(".official-dec", timeout=180000)
-        check("official run opens decision panel", True, pg.locator(".official-dec h3").inner_text())
-        pg.wait_for_selector("text=RESMİ ENC HARİTASI", timeout=60000)  # ~9 MB official layers load after the run opens
+        check("first scenario auto-selected, preview shows own tanker", pg.locator(".sc-item.on").count() == 1 and pg.locator(".own-label").count() == 1)
+        check("phase idle before start", ph() == "idle", ph())
+        pg.wait_for_selector("text=RESMİ ENC HARİTASI", timeout=60000)
         check("official ENC map banner shown", True)
-        check("official player present", pg.locator(".official-player").count() == 1)
+        pg.locator(".seg.col button", has_text="temel çizgi").first.click()
+        pg.click("text=▶ Simülasyonu Başlat")
+        check("start -> calculating/loading/playing", wait_phase({"calculating", "loading", "playing"}, 10), ph())
+        check("finished result auto-loads and plays", wait_phase({"playing"}, 180), ph())
+        check("decision panel shows the run", pg.locator(".official-dec").count() == 1, pg.locator(".official-dec h3").inner_text())
+        pg.click(".official-player >> text=❚❚ Duraklat"); check("pause", wait_phase({"paused"}, 5), ph())
+        s0 = step_txt(); pg.click(".official-player >> text=▶|"); s1 = step_txt()
+        check("next step", s0 != s1, f"{s0} -> {s1}")
+        pg.click(".official-player >> text=◀"); check("previous step", step_txt() == s0, step_txt())
+        pg.click(".official-player >> text=▶ Devam"); check("resume", wait_phase({"playing"}, 5), ph())
+        pg.locator(".official-player input[type=range]").fill("60")
+        check("seek pauses at chosen step", wait_phase({"paused"}, 5) and step_txt().startswith("60/"), step_txt())
+        # 2D map / 3D bridge / decision panel use the same frame
+        hd_bridge = pg.locator(".hud").first.inner_text() if pg.locator(".hud").count() else ""
+        dec_cog = pg.locator(".official-dec .action-big b").first.inner_text()
+        import re as _re
+        mb = _re.search(r"PRUVA\s+(\d+)°", hd_bridge)
+        check("3D bridge heading == applied course of the same step", bool(mb) and abs(int(mb.group(1)) - round(float(dec_cog.rstrip("°")))) <= 1,
+              f"bridge {mb.group(1) if mb else '?'} vs decision {dec_cog}")
+        # CPA/TCPA time series is synchronised: clicking the chart seeks the player
+        tl = pg.locator("[data-testid=cpa-timeline]")
+        check("CPA/TCPA time series shown for the run", tl.count() == 1 and tl.locator("path.l-cpa").count() == 1)
+        box = tl.locator("svg.ts-chart").first.bounding_box()
+        if box:
+            pg.mouse.click(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)
+        pg.wait_for_timeout(400)
+        s_mid = step_txt()
+        check("time-series click seeks to that step", wait_phase({"paused"}, 5) and not s_mid.startswith("60/"), s_mid)
+        evb = tl.locator(".ev-list button.ev")
+        if evb.count():
+            evb.first.click(); pg.wait_for_timeout(300)
+            check("risk event click jumps to its step", "on" in (evb.first.get_attribute("class") or ""), evb.first.inner_text()[:60])
+        else:
+            check("risk event list present (no events in this run)", tl.locator(".ev-list").count() == 1)
+        pg.click(".official-player >> text=60×"); pg.click(".official-player >> text=▶ Devam")
+        check("plays to completion", wait_phase({"completed"}, 120), ph())
+        pg.click(".official-player >> text=■ Durdur"); check("stop -> ready at step 0", ph() == "ready" and step_txt().startswith("0/"), step_txt())
+        pg.click(".official-player >> text=↺ Sıfırla"); check("reset -> idle, result closed", wait_phase({"idle"}, 5) and pg.locator(".official-dec").count() == 0, ph())
         pg.wait_for_selector(".panel.official table.tbl tbody tr", timeout=30000)
-        check("results table lists the run", pg.locator(".panel.official table.tbl tbody tr").count() >= 1)
+        check("results table lists the run with official-rule columns", pg.locator(".panel.official table.tbl th", has_text="Çarpışma").count() == 1)
+        # rapid switching: start the slow AI run, switch scenario immediately -> the old result must never appear
+        pg.locator(".seg.col button", has_text="güvenlik kalkanı").first.click()
+        pg.click("text=▶ Simülasyonu Başlat")
+        wait_phase({"calculating"}, 10)
+        sc2 = pg.locator(".sc-list .sc-item").nth(1)
+        sc2_name = sc2.locator("b").inner_text()
+        sc2.click()
+        check("switching scenario cancels calculation -> idle", wait_phase({"idle"}, 5), ph())
+        pg.wait_for_timeout(45000)
+        check("no stale result loaded after switching", ph() == "idle" and pg.locator(".official-dec").count() == 0, ph())
+        check("top bar shows newly selected scenario", sc2_name in pg.locator(".topbar").inner_text())
+        # tab switch during calculation: the session survives and still auto-loads
+        pg.locator(".seg.col button", has_text="temel çizgi").first.click()
+        pg.click("text=▶ Simülasyonu Başlat")
+        pg.click(".tabs >> text=Gerçek AIS"); pg.wait_for_timeout(1500); pg.click(".tabs >> text=Resmî Senaryolar")
+        check("calculation survives tab switch and auto-loads", wait_phase({"playing"}, 180), ph())
+        check("loaded run belongs to the selected scenario", sc2_name in pg.locator(".official-dec h3").inner_text() or sc2_name in pg.locator(".topbar").inner_text())
         ev = pg.locator(".panel.official details.evidence")
         ev.locator("summary").click()
         check("model evidence panel shows backend status", len(ev.inner_text()) > 40, ev.inner_text()[:80].replace("\n", " "))
         pg.screenshot(path=str(OUT / "ui_official.png"))
+        # competition centre: 20-criterion evidence matrix, local estimates, model table, submission, reproducibility
+        pg.click("button.center-btn"); pg.wait_for_selector("[data-testid=competition-center]", timeout=10000)
+        pg.wait_for_selector(".crit-tbl tbody tr", timeout=10000)
+        check("competition centre: 20-criterion evidence matrix", pg.locator(".crit-tbl tbody tr").count() == 20)
+        check("no fabricated 100/100 score shown", pg.locator("[data-testid=competition-center] >> text=100/100").count() == 0)
+        for t in ("Model Karşılaştırma", "Final Teslim Merkezi", "Tekrarlanabilirlik"):
+            pg.click(f".center-tabs >> text={t}"); pg.wait_for_timeout(250)
+        check("reproducibility shows model SHA-256", pg.locator("[data-testid=competition-center] >> text=SHA-256").count() > 0)
+        pg.screenshot(path=str(OUT / "ui_center.png"))
+        pg.click("[data-testid=competition-center] >> text=Kapat ✕")
+        # layout at 1366x768: no horizontal overflow, player controls visible
+        pg.set_viewport_size({"width": 1366, "height": 768})
+        pg.wait_for_timeout(800)
+        ov = pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        bb = pg.locator(".official-player >> text=■ Durdur").bounding_box()
+        check("1366x768: no horizontal overflow, controls visible", ov <= 0 and bb is not None and bb["y"] + bb["height"] <= 768, f"overflow {ov}px, stop button {bb}")
+        pg.screenshot(path=str(OUT / "ui_official_1366.png"))
+        pg.set_viewport_size({"width": 1920, "height": 1080})
+        # page refresh: app recovers cleanly (official session restarts idle)
+        pg.reload(); pg.wait_for_selector(".official-player", timeout=20000)
+        check("page refresh recovers (idle, no error)", wait_phase({"idle"}, 10), ph())
+        pg.set_viewport_size({"width": 1680, "height": 980})
         # jury demo step 1 (synthetic)
         pg.click(".tabs >> text=Jüri demosu")
         pg.wait_for_selector(".demo-step button", timeout=15000)
@@ -95,6 +179,7 @@ def main() -> int:
         pg.wait_for_selector(".badge.mode-historical_replay.big", timeout=120000)
         check("historical replay loads + TARİHSEL REPLAY badge", True)
         check("loaded-session box shows selected date", "2026-09-28" in pg.locator(".loaded-box").inner_text())
+        check("replay view uses the offline OSM basemap (attributed)", pg.locator(".maplibregl-ctrl-attrib >> text=OpenStreetMap").count() > 0)
         check("notice says not live traffic", pg.locator(".notice-banner >> text=canlı trafik DEĞİLDİR").count() > 0)
         check("own tanker label on map", pg.locator(".own-label").count() == 1, pg.locator(".own-label").inner_text())
         pg.click("text=+60s")

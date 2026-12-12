@@ -1,55 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
-import type { OfficialModelInfo, OfficialPolicy, OfficialRun, OfficialRunSummary, OfficialScenarioSummary, OfflineReport } from "../api/types";
+import type { OfficialModelInfo, OfficialPolicy, OfficialRunSummary, OfficialScenarioSummary, OfflineReport } from "../api/types";
 import { fmt, POLICY_TR } from "../official";
+import { PHASE_TR, type OfficialSession } from "../officialSession";
 
 const POLICIES: OfficialPolicy[] = ["ai", "baseline", "recorded", "ai_raw"];
 
-export function OfficialPanel({ onRun, onError, notify, active }: {
-  onRun: (r: OfficialRun) => void; onError: (e: unknown) => void; notify: (k: "info" | "error", t: string) => void; active: OfficialRun | null;
+export function OfficialPanel({ sess, onError, notify }: {
+  sess: OfficialSession; onError: (e: unknown) => void; notify: (k: "info" | "error", t: string) => void;
 }) {
   const [list, setList] = useState<OfficialScenarioSummary[] | null>(null);
-  const [key, setKey] = useState<string | null>(null);
-  const [policy, setPolicy] = useState<OfficialPolicy>("ai");
-  const [busy, setBusy] = useState<string | null>(null);
   const [runs, setRuns] = useState<OfficialRunSummary[]>([]);
   const [model, setModel] = useState<OfficialModelInfo | null>(null);
   const [off, setOff] = useState<OfflineReport | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const { select, selected } = sess;
 
   const refresh = useCallback(() => {
-    api.offScenarios().then((l) => { setList(l); setKey((k) => k ?? l.find((x) => x.ok)?.key ?? null); }).catch(onError);
+    api.offScenarios().then((l) => { setList(l); if (!selected) { const f = l.find((x) => x.ok); if (f) select(f); } }).catch(onError);
     api.offRuns().then(setRuns).catch(onError);
     api.offModel().then(setModel).catch(onError);
     api.offOffline().then(setOff).catch(onError);
-  }, [onError]);
-  useEffect(refresh, [refresh]);
+  }, [onError, select, selected]);
+  useEffect(refresh, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { api.offRuns().then(setRuns).catch(onError); }, [sess.runsVersion, onError]);
 
-  const sc = list?.find((x) => x.key === key) ?? null;
+  const sc = selected;
+  const key = sc?.key ?? null;
+  const policy = sess.policy;
   const mine = runs.filter((r) => sc && r.scenario === sc.senaryo_id);
-
-  const open = async (p: OfficialPolicy) => {
-    if (!key) return;
-    try { onRun(await api.offGetRun(key, p)); } catch (e) { onError(e); }
-  };
-  const run = async () => {
-    if (!key) return;
-    setBusy("başlatılıyor");
-    try {
-      let j = await api.offRun(key, policy);
-      while (j.status === "running") {
-        setBusy(j.progress || "çalışıyor");
-        await new Promise((r) => setTimeout(r, 800));
-        j = await api.job(j.id);
-      }
-      if (j.status === "error") throw new Error(j.error ?? "hata");
-      notify("info", `${sc?.senaryo_id} · ${POLICY_TR[policy][0]} tamamlandı (${j.seconds ?? "?"} s)`);
-      await open(policy);
-      api.offRuns().then(setRuns).catch(onError);
-    } catch (e) { onError(e); } finally { setBusy(null); }
-  };
+  const busy = sess.phase === "calculating" || sess.phase === "loading";
   const upload = async (f: File) => {
-    try { const s = await api.offUpload(f); notify("info", `Senaryo yüklendi: ${s.senaryo_id}`); refresh(); setKey(s.key); } catch (e) { onError(e); }
+    try { const s = await api.offUpload(f); notify("info", `Senaryo yüklendi: ${s.senaryo_id}`); const l = await api.offScenarios(); setList(l); select(l.find((x) => x.key === s.key) ?? null); }
+    catch (e) { onError(e); }
   };
 
   return (
@@ -58,10 +41,10 @@ export function OfficialPanel({ onRun, onError, notify, active }: {
         <span className={`tag ${off?.ready ? "tag-complete" : "tag-partial"}`} title={off?.checks.map((c) => `${c.ok ? "✓" : "✗"} ${c.check}: ${typeof c.detail === "string" ? c.detail : JSON.stringify(c.detail)}`).join("\n")}>
           {off ? (off.ready ? "ÇEVRİMDIŞI HAZIR" : "EKSİK VAR") : "…"}</span></div>
       <p className="small dim">Resmî paket (paket_v1_kalan) senaryoları ve yüklenen yeni senaryolar. Karar adımı, fizik limitleri, bitiş ve CPA
-        ayarları dosyadan okunur. Resmî puanlama belgesi verilmediği için <b>resmî puan hesaplanmaz</b>; karaya oturma sayısı resmî yardımcıyla hesaplanır.</p>
+        ayarları dosyadan okunur. Puanlar yalnızca <b>yerel tahmindir</b> (resmî kontrol.py yarışma günü gelir).</p>
       <div className="sc-list">
         {list?.map((s) => (
-          <button key={s.key} className={`sc-item ${key === s.key ? "on" : ""}`} onClick={() => setKey(s.key)} disabled={!s.ok} title={s.error ?? s.path}>
+          <button key={s.key} className={`sc-item ${key === s.key ? "on" : ""}`} onClick={() => { if (s.key !== key) select(s); }} disabled={!s.ok || busy} title={s.error ?? s.path}>
             <b>{s.senaryo_id ?? s.key}</b>
             {s.ok && <span className="small dim"> · {fmt(s.gemi.length_m)}×{fmt(s.gemi.beam_m)} m · T {fmt(s.gemi.draft_m, 1)} m · {s.gercek_iz_var ? "gerçek iz var" : "gerçek iz YOK"}</span>}
             {!s.ok && <span className="small bad"> · geçersiz: {s.error}</span>}
@@ -83,25 +66,34 @@ export function OfficialPanel({ onRun, onError, notify, active }: {
         </dl>
         <label className="lbl">Politika</label>
         <div className="seg col">{POLICIES.map((p) => (
-          <button key={p} className={policy === p ? "on" : ""} title={POLICY_TR[p][1]} onClick={() => setPolicy(p)}
+          <button key={p} className={policy === p ? "on" : ""} title={POLICY_TR[p][1]} onClick={() => sess.setPolicy(p)}
             disabled={(p === "recorded" && !sc.gercek_iz_var) || ((p === "ai" || p === "ai_raw") && !model?.trained)}>{POLICY_TR[p][0]}</button>))}</div>
-        <button className="primary" disabled={!!busy} onClick={run}>{busy ? `Çalışıyor… ${busy}` : "Senaryoyu çalıştır"}</button>
+        {!busy && <button className="primary big-start" onClick={sess.start} title="Seçili senaryoyu seçili politikayla hesaplar; bitince sonuç otomatik oynatılır">▶ Simülasyonu Başlat</button>}
+        {busy && <div className="calc-box"><b>{PHASE_TR[sess.phase]}</b> <span className="small">{sess.progress}</span>
+          <button onClick={sess.cancel} title="Hesaplamayı iptal et">✕ İptal</button></div>}
+        <div className={`small phase phase-${sess.phase}`}>Durum: <b>{PHASE_TR[sess.phase]}</b> · {sess.message}</div>
 
         <h4>Sonuçlar (bu senaryo)</h4>
         {mine.length === 0 && <div className="small dim">Henüz çalıştırma yok.</div>}
         {mine.length > 0 && (
           <table className="tbl small"><thead><tr>
-            <th>Politika</th><th title="Resmî yardımcı (HaritaKontrol): yasak alana değen adım sayısı">Karaya otur.</th><th>Durum</th><th>Süre</th>
-            <th title="Karar anı doğrusal CPA'nın en küçüğü (gözlenen trafik, 2 nm, kayıt ≤ 180 s). Resmî değil.">min CPA</th>
-            <th title="Değerlendirme amaçlı gerçek ayrım (tam trafik kaydı; karar için kullanılmaz). Resmî değil.">min ayrım</th>
+            <th>Politika</th>
+            <th title="Resmî kural: herhangi bir adımda başka bir gemiye (resmî trafik konumu) 50 m'den yakın">Çarpışma</th>
+            <th title="Resmî yardımcı (HaritaKontrol): LNDARE veya DRVAL2 ≤ 10 m DEPARE'ye değen adım">Karaya otur.</th>
+            <th title="Senaryo dosyasındaki rota/hız değişim ve SOG sınırları">Fizik</th>
+            <th>Durum</th><th>Süre</th>
+            <th title="Resmî trafik konumuna göre en küçük mesafe">min mesafe</th>
             <th title="Güvenlik kalkanı müdahale oranı">Müdahale</th></tr></thead>
-            <tbody>{mine.map((r) => { const u = r.metrics.unofficial; return (
-              <tr key={r.file} className={active && active.policy === r.policy && active.scenario.senaryo_id === r.scenario ? "sel" : ""} onClick={() => open(r.policy)} style={{ cursor: "pointer" }}>
-                <td>{POLICY_TR[r.policy][0]}</td><td className={r.metrics.official.karaya_oturma_adimi ? "bad" : "good"}>{r.metrics.official.karaya_oturma_adimi}</td>
+            <tbody>{mine.map((r) => { const u = r.metrics.unofficial; const o = r.metrics.official_rules; const sel = sess.run && sess.run.policy === r.policy && sess.run.scenario.senaryo_id === r.scenario; return (
+              <tr key={r.file} className={sel ? "sel" : ""} onClick={() => key && !busy && sess.open(key, r.policy)} style={{ cursor: "pointer" }} title="Oynatıcıda aç">
+                <td>{POLICY_TR[r.policy][0]}</td>
+                <td className={o ? (o.collision_steps ? "bad" : "good") : "dim"}>{o ? o.collision_steps : "eski"}</td>
+                <td className={r.metrics.official.karaya_oturma_adimi ? "bad" : "good"}>{r.metrics.official.karaya_oturma_adimi}</td>
+                <td className={o ? (Object.values(o.physical_violations).reduce((a, b) => a + b, 0) ? "bad" : "good") : "dim"}>{o ? Object.values(o.physical_violations).reduce((a, b) => a + b, 0) : "—"}</td>
                 <td>{r.status === "completed" ? "tamamlandı" : r.status === "timeout" ? "zaman aşımı" : r.status}</td>
-                <td>{fmt(u.duration_s / 60, 0)} dk</td><td>{fmt(u.min_cpa_m_decision_time)} m</td><td>{fmt(u.min_actual_separation_m)} m</td>
+                <td>{fmt(u.duration_s / 60, 0)} dk</td><td>{fmt(o?.min_official_separation_m)} m</td>
                 <td>{u.shield_override_rate === undefined ? "—" : `${fmt(100 * (u.shield_override_rate ?? 0), 0)}%`}</td></tr>); })}</tbody></table>)}
-        {mine.length > 0 && <div className="small dim">Satıra tıklayın: oynatıcıda açılır. Tüm metrikler (karaya oturma hariç) resmî değildir.</div>}
+        {mine.length > 0 && <div className="small dim">Satıra tıklayın: oynatıcıda açılır. Çarpışma/karaya oturma/fizik resmî kural tanımıyla yerel olarak hesaplanır; resmî kontrol.py sonucu değildir. "eski" = kurallar eklenmeden önceki çalıştırma, yeniden hesaplayın.</div>}
       </>)}
 
       <details className="evidence">
