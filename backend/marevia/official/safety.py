@@ -30,6 +30,18 @@ D_CRIT_QUANTILE = 0.02         # calibration: real ships came closer than d_crit
 D_CRIT_FALLBACK_M = 150.0      # ASSUMED, used only if no calibration file exists
 
 
+def _hull_margin_default() -> float | None:
+    """Default None = shield v4 (official point rule only). The hull constraint (v5/v5.1, 25 m) was REJECTED on the
+    final day: it reduced hull-contact steps but increased official < 50 m steps on the unseen test split
+    (v4 3 steps/3 passages; v5 7/6; v5.1 9/8 — data/derived/test_govde25*.log). MAREVIA_HULL_MARGIN=<m> only for
+    sensitivity runs."""
+    import os
+    v = os.environ.get("MAREVIA_HULL_MARGIN", "").strip().lower()
+    if not v or v == "none":
+        return None
+    return float(v)
+
+
 def _calib_path() -> Path:
     from .model import models_dir
     return models_dir().parent / "shield_calibration.json"
@@ -87,6 +99,13 @@ class ShieldConfig:
     collision_m: float = 50.0
     collision_buffer_m: float = 30.0
     collision_horizon_steps: int = 4
+    # v5 (2026-12-12, final day): the official rule measures POINT distance; a 270 m tanker can still physically
+    # overlap a vessel whose reported position is 85 m away (overtaking from astern). Hull-aware hard constraint:
+    # a conservative LOWER BOUND of the gap between the two oriented hull rectangles (separating-axis projection on
+    # the line of sight; reference point = hull centre because AIS antenna offsets are not in the data) must stay
+    # >= hull_margin_m over the same short horizon. Engineering margin (ASSUMED), not a legal distance.
+    # None disables it (shield v4 behaviour).
+    hull_margin_m: float | None = field(default_factory=lambda: _hull_margin_default())
 
 
 @dataclass
@@ -99,6 +118,8 @@ class Targets:
     sog: np.ndarray
     length: np.ndarray
     ids: list = field(default_factory=list)
+    beam: np.ndarray | None = None      # m, NaN = unknown (treated as 0 -> point-like width)
+    hdg: np.ndarray | None = None       # deg true: AIS heading if valid else COG (hull orientation)
     # lane-following prediction (set by with_lanes): targets moving along the strait keep their lateral offset and
     # advance along the axis instead of a straight line that would cut through the bends (phantom conflicts).
     ax: object = None
@@ -164,6 +185,7 @@ class Shield:
         pc, ps = np.full(N, prev_cog), np.full(N, prev_sog)  # action before current (for dcog/dsog features)
         margins = np.full((N, H), np.inf)
         coll = np.full((N, H), np.inf)        # straight-line (official-definition) separation - (collision_m + buffer)
+        hull = np.full((N, H), np.inf)        # hull-gap lower bound - hull_margin_m (v5.1: secondary constraint)
         c_lim = self.cfg.collision_m + self.cfg.collision_buffer_m
         la, lo = np.full(N, lat), np.full(N, lon)
         dcrit = self.d_crit(tg.length) if len(tg.x) else np.array([])
@@ -192,12 +214,31 @@ class Shield:
                     sx, sy = tg.at_straight((k + f) * dt)
                     dsx = np.hypot(sx[None, :] - ox[:, None], sy[None, :] - oy[:, None]).min(1) - c_lim
                     coll[:, k] = np.minimum(coll[:, k], dsx)
+                    if self.cfg.hull_margin_m is not None:
+                        hull[:, k] = np.minimum(hull[:, k], self._hull_gap_lb(ox, oy, a_c, sx, sy, tg) - self.cfg.hull_margin_m)
                 margins[:, k] = m
             pc, ps = cur_c, cur_s
             cur_c, cur_s = a_c, a_s
             la, lo = la2, lo2
             LA[:, k + 1], LO[:, k + 1] = la, lo
+        self._last_hull = hull
         return LA, LO, margins, coll
+
+    def _hull_gap_lb(self, ox, oy, own_cog, sx, sy, tg: Targets):
+        """(N,) min over targets of a lower bound on the hull-rectangle gap (m): centre distance minus the two
+        rectangles' half-extents along the line of sight (separating axis). Unknown target length/beam -> 0."""
+        c = self.c
+        dx = sx[None, :] - ox[:, None]; dy = sy[None, :] - oy[:, None]
+        d = np.hypot(dx, dy); dd = np.maximum(d, 1e-6)
+        ux, uy = dx / dd, dy / dd
+        a = np.radians(np.asarray(own_cog, float))[:, None]
+        h_o = np.abs(ux * np.sin(a) + uy * np.cos(a)) * c.L / 2 + np.abs(ux * np.cos(a) - uy * np.sin(a)) * c.B / 2
+        tl = np.nan_to_num(np.asarray(tg.length, float), nan=0.0)
+        tb = np.nan_to_num(np.asarray(tg.beam, float), nan=0.0) if tg.beam is not None else np.zeros_like(tl)
+        th = tg.hdg if tg.hdg is not None else tg.cog
+        b = np.radians(np.nan_to_num(np.asarray(th, float), nan=0.0))[None, :]
+        h_t = np.abs(ux * np.sin(b) + uy * np.cos(b)) * tl[None, :] / 2 + np.abs(ux * np.cos(b) - uy * np.sin(b)) * tb[None, :] / 2
+        return (d - h_o - h_t).min(1)
 
     def ground_first(self, LA, LO):
         """First step index (0-based) whose segment hits the official forbidden area or leaves coverage; H if none."""
@@ -238,6 +279,13 @@ class Shield:
         cworst = coll[:, :Hc].min(1)
         coll_ok = cworst >= 0
         adm = ground_ok & coll_ok
+        # v5.1: hull clearance is applied only AMONG options that already satisfy the official rules; if none of
+        # those keeps the hull margin, the hull constraint is dropped (v4 behaviour) instead of trading official safety.
+        hworst = self._last_hull[:, :Hc].min(1)
+        hull_ok = hworst >= 0
+        hull_applied = bool((adm & hull_ok).any())
+        if hull_applied:
+            adm = adm & hull_ok
         if cfg.traffic_mode == "enforce":
             adm = adm & traffic_ok
         dev = np.abs(wrap180(cc - prop_cog)) / 10.0 + np.abs(ss - prop_sog) / 0.8
@@ -247,7 +295,8 @@ class Shield:
                "n_admissible": int(adm.sum()), "horizon_s": H * c.dt,
                "d_crit_m": self.dcrit_m, "d_crit_source": self.dcrit_source, "traffic_mode": cfg.traffic_mode,
                "traffic_warning": bool(np.isfinite(worst[0]) and worst[0] < 0),
-               "collision_limit_m": cfg.collision_m + cfg.collision_buffer_m,
+               "collision_limit_m": cfg.collision_m + cfg.collision_buffer_m, "hull_margin_m": cfg.hull_margin_m,
+               "hull_applied": hull_applied, "proposal_hull_margin_m": None if not np.isfinite(hworst[0]) else float(hworst[0]),
                "proposal_collision_margin_m": None if not np.isfinite(cworst[0]) else float(cworst[0])}
         if not cfg.enabled or adm[0]:
             i, override = 0, False
@@ -255,7 +304,7 @@ class Shield:
         elif adm.any():
             i = int(np.argmin(np.where(adm, dev, np.inf)))
             override = True
-            reason = "grounding" if not ground_ok[0] else ("collision" if not coll_ok[0] else "traffic")
+            reason = "grounding" if not ground_ok[0] else ("collision" if not coll_ok[0] else ("hull" if not hull_ok[0] else "traffic"))
         else:
             # nothing admissible: prefer no grounding, then the largest short-horizon collision margin, then the
             # largest long-horizon separation margin

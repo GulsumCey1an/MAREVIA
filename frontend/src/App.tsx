@@ -200,7 +200,7 @@ export default function App() {
       </main>
       <aside className="right panel-col">
         <BridgeView frame={viewFrame} tall={jury} official={officialWs} />
-        {officialWs ? (off ? <><OfficialDecision run={off} step={sess.step} /><OfficialTimeline run={off} step={sess.step} onSeek={(i) => { sess.pause(); sess.stepTo(i); }} /></>
+        {officialWs ? (off ? <><OfficialDecision run={off} step={sess.step} scenarioKey={sess.selected?.key} /><OfficialTimeline run={off} step={sess.step} onSeek={(i) => { sess.pause(); sess.stepTo(i); }} /></>
           : <div className="panel captain"><h3>Karar</h3><div className="small dim">{sess.selected ? `${sess.selected.senaryo_id}: ${sess.message}. "Simülasyonu Başlat" ile hesaplayın ya da sonuç tablosundan bir çalıştırma açın.` : "Soldan bir resmî senaryo seçin."}</div></div>)
           : <CaptainPanel frame={frame} simple={jury} />}
         {!jury && <VesselPanel vessel={sel ?? null} frame={viewFrame} />}

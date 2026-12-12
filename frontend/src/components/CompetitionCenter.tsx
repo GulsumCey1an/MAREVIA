@@ -1,10 +1,11 @@
 // Competition centre (modal): Yarışma Kriterleri (20-criterion evidence matrix + local estimates + s/e plots),
 // Model Karşılaştırma, Final Teslim Merkezi, Tekrarlanabilirlik. Shows only files that exist; never a jury score.
 import { useEffect, useState } from "react";
+import { Anomaliler, FinalSonuclari, JuriIcgoruleri, VeriAnalizi } from "./JuriPanels";
 import { api } from "../api/client";
 import type { Health, Merkez } from "../api/types";
-type Tab = "kriter" | "model" | "teslim" | "tekrar";
-type St = "kanıt" | "kısmi" | "yarın" | "eksik";
+type Tab = "final" | "icgoru" | "veri" | "anomali" | "kriter" | "model" | "teslim" | "tekrar";
+type St = "kanıt" | "kısmi" | "bekliyor" | "eksik";
 
 // Evidence matrix: status is an engineering self-assessment of EVIDENCE, not a score.
 const CRITERIA: [string, St, string, string][] = [
@@ -12,28 +13,31 @@ const CRITERIA: [string, St, string, string][] = [
   ["2 · Zaman taklidi", "kısmi", "Varış zamanı – s eğrisi; yerel tahmin aşağıda. Model bazı geçişlerde gerçek gemiden hızlı.", "Bu ekran · grafikler"],
   ["3 · Hız taklidi", "kısmi", "SOG – s eğrisi; yerel tahmin aşağıda.", "Bu ekran · grafikler"],
   ["4 · Doğal gemi hareketi", "kanıt", "Resmî ilerlet (bogaz.py) + dosyadaki fizik limitleri; açık senaryolarda ve test geçişlerinde 0 fiziksel ihlal.", "Sonuçlar tablosu · Fizik sütunu"],
-  ["5 · CPA/TCPA doğruluğu", "yarın", "Resmî tanım (teğet düzlem R=6371008.8 m, 2 nm, kayıt ≤ 180 s, ilerlet ile T'ye taşıma) birim testli; doğruluk resmî kontrol.py ile yarın ölçülecek.", "cpa_<id>.csv · test_official.py"],
+  ["5 · CPA/TCPA doğruluğu", "kanıt", "Kurallar §8.4 tanımı. kontrol.py yalnızca biçimi denetler; sayısal doğruluk bağımsız yazılmış doğrulayıcıyla (tools/cpa_dogrula.py) 7 finalde ölçüldü: kapsama ve doğruluk Final Sonuçları sekmesinde. Doğrulayıcı kurallardaki acik_01 örneğini birebir verir.", "Final Sonuçları · cpa_<id>.csv"],
   ["6 · Risk skorlama algoritması", "kanıt", "Emniyet domeni + CPA/TCPA tabanlı açıklanabilir risk; renk seviyeleri ve risk olayları.", "Sağ panel · CPA tablosu · risk olayları"],
   ["7 · Eğitim/test veri hazırlığı", "kanıt", "Resmî AIS'ten kesilmiş geçişler, geçiş bazlı eğitim/val/test ayrımı; açık senaryo pencereleri eğitimden dışlandı (sızıntı koruması).", "Model Karşılaştırma · veri seti"],
-  ["8 · Matematiksel/istatistiksel analiz", "kanıt", "Veri kalitesi, geçiş istatistikleri, özellik önemleri, kapalı döngü dağılımları.", "Gelişmiş › Kalite/Veri · Model Karşılaştırma"],
+  ["8 · Matematiksel/istatistiksel analiz", "kanıt", "377 geçişte geçiş-farkında (100 m ızgara) hız profili, boy sınıfına göre e std (organizatör referansıyla karşılaştırmalı), e işareti, ROT–hız, trafik–hız korelasyonları.", "Veri Analizi · Jüri İçgörüleri"],
   ["9 · ML yöntemleri ve hiperparametre", "kanıt", "HGB / ExtraTrees / MLP × eksen/delta hedefleri; açık döngü MAE + kapalı döngü validasyonla seçim.", "Model Karşılaştırma"],
   ["10 · 3D köprü üstü görünümü", "kanıt", "Three.js simüle köprü üstü görünümü (kamera görüntüsü değildir).", "Sağ üst · 3D Köprü Üstü"],
   ["11 · Köprü perspektifi", "kanıt", "Baş / iskele / sancak / kıç kamera seçenekleri.", "3D · İsk/Baş/Snc/Kıç"],
-  ["12 · 3D kıyı, köprü ve yapılar", "kısmi", "Resmî ENC LNDARE kara ve BRIDGE köprüleri; yükseklikler nominaldir (veride yükseklik yok).", "3D görünüm (resmî mod)"],
-  ["13 · Konum, pruva ve boyut", "kanıt", "Gemi kutuları senaryo boy/en değerleriyle, rota yönüne göre çizilir; konum resmî iz ile aynı adım.", "3D + 2D"],
+  ["12 · 3D kıyı, köprü ve yapılar", "kısmi", "Resmî ENC: LNDARE kara, BRIDGE köprü tabliyeleri, 0–10 m sığlık yamaları, nokta engeller. Kara/köprü yüksekliği nominal; köprü ayağı geometrisi haritada YOK (çizilmez).", "3D görünüm (resmî mod)"],
+  ["13 · Konum, pruva ve boyut", "kanıt", "Gövdeler gerçek boy × genişlikte, kendi gemi COG, hedefler AIS heading (yoksa COG) yönünde çizilir; isteğe bağlı dikdörtgen güvenlik alanı (mühendislik, resmî değil). Gövde tanısı: tools/govde_tani.py (anten ofseti veride yok, merkez varsayımı).", "3D + 2D"],
   ["14 · Dinamik CPA/TCPA ve alarmlar", "kanıt", "Her adımda CPA/TCPA tablosu, risk renkleri, kritik alarm vurgusu.", "Sağ alt · CPA/TCPA tablosu"],
-  ["15 · Dinamik 2D trafik haritası", "kanıt", "Resmî ENC haritası üzerinde adım adım trafik, tanker izi, eksen.", "Orta · harita"],
-  ["16 · Simülasyon videosu", "yarın", "Kayıt iş akışı (Playwright → MP4, ≥ 24 FPS, ≤ 3 dk, hız çarpanı görünür) hazır; resmî video senaryosu yarın verilecek.", "tools/video_kayit.py · video/"],
+  ["15 · Dinamik 2D trafik haritası", "kanıt", "Resmî ENC: kara, derinlik bantları (0–10 m tehlike vurgulu), köprü adları + VERCLR (15 Temmuz 58 m, FSM 64 m, YSS 66 m), OSM yer adları (yalnız görsel), TSS şerit + ORIENT okları, ayırım bölgesi, eksen, kapsam; adım adım trafik ve statik danışman.", "Orta · harita · lejant"],
+  ["16 · Simülasyon videosu", "kısmi", "Playwright → MP4 (≥ 24 FPS, ≤ 3 dk, hız çarpanı ekranda). Jürinin açıklayacağı video senaryosuyla yeniden kaydedilecek; kimliği tahmin edilmez.", "tools/video_kayit.py · video/"],
   ["17 · CPA/TCPA zaman serisi", "kanıt", "Oynatıcıyla eşzamanlı CPA, gerçek ayrım ve TCPA grafikleri; tıklanabilir risk olayları.", "Sağ panel · CPA/TCPA zaman serisi"],
-  ["18 · Yarışma günü faaliyet planı", "kısmi", "Saat saat plan SON_CIKTI_TR.md içinde; gerçekleşen faaliyetler yarın işlenecek.", "SON_CIKTI_TR.md"],
+  ["18 · Yarışma günü faaliyet planı", "kanıt", "12 Aralık gerçekleşen saat saat faaliyetler (paket birleştirme → 7 final checkpoint → kontrol.py → doğrulama → analiz → teslim) SON_CIKTI_TR.md ve sunumda.", "SON_CIKTI_TR.md · sunum"],
   ["19 · Çoklu model ve karşılaştırma", "kanıt", "6 eğitilmiş model aynı koşullarda karşılaştırıldı; AI / kalkansız AI / temel çizgi kapalı döngü.", "Model Karşılaştırma"],
-  ["20 · Genel veri setinde anomali tespiti", "kanıt", "Geçersiz kayıt, anormal hız, konum sıçraması, veri boşluğu, olağandışı manevra (kural tabanlı; kaza değildir).", "Anomali sekmesi"],
+  ["20 · Genel veri setinde anomali tespiti", "kanıt", "Gerçek vakalar: SOG 102,2 kn, imkânsız hız, ROT ±127, heading–COG tutarsızlığı, konum sıçraması, veri boşluğu, tekrar/çelişkili kayıt; kayıt düzeyinde işlem.", "Anomaliler sekmesi"],
 ];
-const ST_CLS: Record<St, string> = { "kanıt": "ok", "kısmi": "warn", "yarın": "dim", "eksik": "bad" };
+const ST_CLS: Record<St, string> = { "kanıt": "ok", "kısmi": "warn", "bekliyor": "dim", "eksik": "bad" };
 const fx = (v: unknown, d = 1) => (typeof v === "number" && isFinite(v) ? v.toFixed(d) : "—");
 
 export function CompetitionCenter({ onClose, health }: { onClose: () => void; health: Health | null }) {
-  const [tab, setTab] = useState<Tab>("kriter");
+  const [tab, setTab] = useState<Tab>("final");
+  const [va, setVa] = useState<Record<string, any> | null>(null);  // eslint-disable-line @typescript-eslint/no-explicit-any
+  const [fs, setFs] = useState<Record<string, any> | null>(null);  // eslint-disable-line @typescript-eslint/no-explicit-any
+  useEffect(() => { api.veriAnalizi().then(setVa).catch(() => setVa(null)); api.finaller().then(setFs).catch(() => setFs(null)); }, []);
   const [d, setD] = useState<Merkez | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => { api.merkez().then(setD).catch((e) => setErr(String(e))); }, []);
@@ -43,13 +47,17 @@ export function CompetitionCenter({ onClose, health }: { onClose: () => void; he
       <div className="modal-body center-modal" onClick={(e) => e.stopPropagation()} data-testid="competition-center">
         <div className="row-between"><h2>Yarışma Merkezi</h2><button onClick={onClose}>Kapat ✕</button></div>
         <div className="seg center-tabs">
-          {([["kriter", "Yarışma Kriterleri"], ["model", "Model Karşılaştırma"], ["teslim", "Final Teslim Merkezi"], ["tekrar", "Tekrarlanabilirlik"]] as [Tab, string][])
+          {([["final", "Final Sonuçları"], ["icgoru", "Jüri İçgörüleri"], ["veri", "Veri Analizi"], ["anomali", "Anomaliler"], ["kriter", "Yarışma Kriterleri"], ["model", "Model Karşılaştırma"], ["teslim", "Final Teslim Merkezi"], ["tekrar", "Tekrarlanabilirlik"]] as [Tab, string][])
             .map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
         </div>
         {err && <div className="safety">Veri alınamadı: {err}</div>}
         {!d && !err && <div className="dim">Yükleniyor…</div>}
+        {tab === "final" && <FinalSonuclari fs={fs} />}
+        {tab === "icgoru" && <JuriIcgoruleri va={va} fs={fs} />}
+        {tab === "veri" && <VeriAnalizi va={va} />}
+        {tab === "anomali" && <Anomaliler va={va} />}
         {d && tab === "kriter" && (<>
-          <p className="hint">Durum sütunu bir PUAN DEĞİLDİR; kanıtın olgunluğunu gösterir (kanıt / kısmi / yarın). Jüri puanı burada gösterilmez.</p>
+          <p className="hint">Durum sütunu bir PUAN DEĞİLDİR; kanıtın olgunluğunu gösterir (kanıt / kısmi / bekliyor). Jüri puanı burada gösterilmez.</p>
           <table className="tbl crit-tbl"><thead><tr><th>Kriter (5 puan)</th><th>Durum</th><th>Kanıt</th><th>Nerede</th></tr></thead>
             <tbody>{CRITERIA.map(([n, st, ev, w]) => <tr key={n}><td>{n}</td><td className={ST_CLS[st]}>{st}</td><td className="small">{ev}</td><td className="small dim">{w}</td></tr>)}</tbody></table>
           <h3 className="sec">Kriter 1–3 · açık senaryolar · YEREL TAHMİN</h3>
@@ -82,14 +90,14 @@ export function CompetitionCenter({ onClose, health }: { onClose: () => void; he
             </details>))}
         </>)}
         {d && tab === "teslim" && (<>
-          <p className="hint">Çalıştırma: <span className="mono">MAREVIA_FINAL_TESLIM.bat</span> (finaller klasörü yarın verilecek). Yapı: MAREVIA.zip → cikti/ kod/ video/ sunum/.</p>
+          <p className="hint">Çalıştırma: <span className="mono">MAREVIA_FINAL_TESLIM.bat</span> (finaller: data/official/v2_final/finaller). Yapı: MAREVIA.zip → cikti/ kod/ video/ sunum/.</p>
           {!d.teslim.ozet ? <div className="dim">Henüz teslim paketi üretilmedi.</div> : (
             <table className="tbl kv-tbl"><tbody>
               <tr><td>Senaryolar</td><td>{(d.teslim.ozet.senaryolar ?? []).join(", ")}</td></tr>
               <tr><td>İlk çalışma süresi</td><td>{fx(d.teslim.ozet.sure_sn_ilk_calisma, 1)} s (senaryo başına sınır 600 s)</td></tr>
               <tr><td>calistir.py çıkış kodu</td><td className={d.teslim.ozet.calistir_rc === 0 ? "ok" : "bad"}>{String(d.teslim.ozet.calistir_rc)}</td></tr>
               <tr><td>Determinizm (2. çalıştırma)</td><td className="small mono">{typeof d.teslim.ozet.determinizm === "string" ? d.teslim.ozet.determinizm : JSON.stringify(d.teslim.ozet.determinizm)}</td></tr>
-              <tr><td>Resmî kontrol.py</td><td className={d.teslim.kontrol_raporu ? "ok" : "warn"}>{d.teslim.kontrol_raporu ? "çalıştırıldı (rapor aşağıda)" : "henüz yok — yarın 09:00'da verilecek; yerine RESMÎ OLMAYAN yerel biçim denetimi"}</td></tr>
+              <tr><td>Resmî kontrol.py</td><td className={d.teslim.kontrol_raporu ? "ok" : "warn"}>{d.teslim.kontrol_raporu ? "çalıştırıldı (rapor aşağıda)" : "henüz çalıştırılmadı — MAREVIA_FINAL_TESLIM.bat"}</td></tr>
               <tr><td>ZIP</td><td>{d.teslim.zip_var ? `${d.teslim.zip_mb} MB · ${d.teslim.ozet.zip?.dosya ?? "?"} dosya · bütünlük ${d.teslim.ozet.zip?.butunluk ? "tamam" : "HATA"} · klasörler: ${(d.teslim.ozet.zip?.klasorler ?? []).join(", ")}` : "yok"}</td></tr>
             </tbody></table>)}
           {(d.teslim.kontrol_raporu || d.teslim.yerel_denetim) && <pre className="pre-box">{d.teslim.kontrol_raporu ?? d.teslim.yerel_denetim}</pre>}

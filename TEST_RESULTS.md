@@ -1,5 +1,32 @@
 # TEST_RESULTS (real output only)
 
+## 2026-12-12 (final day, afternoon) — final release
+| Check | Result |
+|---|---|
+| pytest (backend) | **136 passed** (new: hull-gap lower-bound geometry test) |
+| tsc + vite build | OK |
+| UI E2E (`tools/e2e_ui.py`) | **69/69 passed** (new: domain legend, Turkish action label, 3 bridge names + VERCLR, place names with OSM attribution) |
+| Final submission `data/derived/teslim/` (et_delta + shield v4) | kontrol.py 7/7 "puanlanır"; min sep 85–122 m; 14/14 CSV byte-identical to checkpoint 1; determinism 7/7; 45–53 s/final |
+| CPA verifier on final | coverage/accuracy 1.0 ×7; max ΔCPA 1.96e-6 nm, ΔTCPA 0.133 s |
+| Hull diagnostics (`tools/govde_tani.py`, unofficial, centre-reference assumption) | final output: hull-rectangle overlap 7 steps (final_01 1, final_10 1, final_11 5) |
+| Shield v5 (hull 25 m) val/test | val off<50m 7/5 (= v4), hull-contact 248→123; **test 7/6 vs v4 3/3**; final_07 18 m in kontrol.py → REJECTED |
+| Shield v5.1 (hull secondary) val/test | val 6/6; **test 9/8** → REJECTED |
+
+## 2026-12-12 (final day) — final package, 7 finals, jury evidence
+| Check | Result |
+|---|---|
+| pytest (backend) | **135 passed** (incl. `tests/test_final.py`, 7 tests) |
+| tsc + vite build | OK |
+| UI E2E (`tools/e2e_ui.py`) | **65/65 passed** (after fixing default dataset selection in RealDataPanel; scenario-switch test updated to the locked-list + cancel flow) |
+| Original `kontrol.py` on 7 finals (et_delta + shield v4) | 7/7 "1-3. maddeler: puanlanır"; 0 collision, 0 grounding, 0 physics; min separation 85–122 m |
+| Independent CPA verifier (rules §8.4) | coverage 1.0 / accuracy 1.0 on all 7; max ΔCPA ≈ 1e-6 nm, max ΔTCPA 0.13 s |
+| Determinism (2 runs) | identical on 7/7 |
+| Example captain (`ornek/calistir.py`) on finals | <50 m on 4/7 (final_06 31 m, final_10 25 m, final_11 30 m, final_12 7 m) |
+| Shielded val (59) delta vs hybrid | collisions 7/5 vs 7/5; time err 215 vs 151 s; speed 0.85 vs 0.63 kn; route 96.9 vs 100.5 m |
+| Shielded test (56) delta vs hybrid | collisions 3/3 vs 16/4; p05 sep 54.3 vs 40.9 m → hybrid NOT selected |
+| Performance (final_01) | 15.9 ms/decision, 312 ms/step, 49 s/final, 464 MB peak, CPU only |
+| Deck validate.py | PASSED (8 slides) |
+
 ## 2026-12-12 (evening) — Final release & critical recovery
 | Check | Result |
 |---|---|
@@ -77,3 +104,12 @@ heading 511, epoch-ms, AIS 1/10000-minute coordinates), registry versions and pr
 map unknown/land/depth/TSS/bridge/obstacle, simulation determinism, finish, reset and log, no-map → unknown, API flows and error codes (404/409/415/422/400).
 
 All test data is SYNTHETIC. No official data has been tested yet.
+
+## 2026-12-12 — Immersive 3D bridge view (BridgeView, visualization only)
+- `npx tsc --noEmit` clean; `npx vite build` OK; port 8000 serves the new bundle (`index-Dm43fLVs.js`).
+- Playwright (Chrome, headless, external requests blocked) on final_01: scene rendered before Start (preview) and during playback;
+  cockpit / external / starboard / fullscreen screenshots checked. 0 page errors, 0 external requests.
+  Headless RAF ≈ 140 fps (on the headless Intel UHD ANGLE; RTX 4060 not measured).
+  Scenery for final_01: 9000 buildings, 14000 trees, 4 illustrative towers (instanced).
+- `tools/e2e_ui.py`: 69/69 UI checks passed (incl. "3D bridge heading == applied course of the same step").
+- No AI, safety, scoring, physics or data files were changed.

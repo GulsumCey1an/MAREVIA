@@ -77,6 +77,18 @@ coverage), deterministic simulation, CPA/TCPA, offline MapLibre + Three.js dashb
   - Recorded-track gap teleport (acik_03).
   - Single-thread inference: 5.3 vs 14.3 ms per call, and reproducible.
 
+## Final day — 2026-12-12 (details: SON_CIKTI_TR.md, JURI_SORULARI_FINAL_TR.md)
+- Package `data/official/v2_final/` = v1_kalan + final_paketi (originals untouched). 7 finals verified (format 1.0, t0_ts=0, relative time).
+- Submission checkpoint 1 (et_delta + shield v4): `data/derived/teslim_cp1/` — all 7 finals clean per original kontrol.py; CPA 100 %.
+- New: `official/statik.py` (static advisor), `tools/{cpa_dogrula,final_ozet,veri_analizi,performans}.py`, JuriPanels (final results,
+  data analysis, anomalies, 6 jury insights), ENC map clarity, hybrid policy variant (`cli compose`, not selected: less safe on test).
+- Afternoon final pass: hull diagnostics (`tools/govde_tani.py`), hull-aware shield v5/v5.1 tried and REJECTED (worse official
+  safety on test); true-scale hulls + safety-domain layer, action labels, bridge names, 3D VERCLR decks, `tools/onhesap.py`.
+  Final ZIP: `data/derived/teslim/MAREVIA.zip` (identical outputs to cp1). Handbook: MAREVIA_JURI_KILAVUZU_TR.md.
+- OPEN: jury video scenario not announced → ZIP still has the old acik_01 video; after announcement run video_kayit.py then
+  teslim.py --cikis data/derived/teslim. Known limits: hull overlaps (7 steps, 3 finals), risk-score saturation in advisory mode.
+  Push/commit needs approval.
+
 ## Final release & critical recovery — done 2026-12-12 evening (details: SON_CIKTI_TR.md)
 - Official rules text supplied by the user (PDF not on disk). Implemented in `official/rules.py`:
   - traffic position, CPA/TCPA, collision < 50 m, validity, iz/cpa submission rows, criteria 1–3, official baseline.
@@ -121,3 +133,12 @@ coverage), deterministic simulation, CPA/TCPA, offline MapLibre + Three.js dashb
 3. Adapters for the official map and scenarios on Saturday 09:00, plus a run of the 3 practice scenarios.
 4. Presentation (≤12 slides) and a rehearsal on the competition laptop.
 5. Bundle code-splitting.
+
+## 2026-12-12 — 3D bridge view (immersive)
+- `frontend/src/components/BridgeView.tsx` + `frontend/src/three3d/{skysea,terrain,ships,cockpit}.ts`:
+  - views: first-person cockpit, external view, fullscreen, risk-layer toggle, source legend;
+  - procedural sky and sea; ship models by AIS type at their real dimensions.
+- OFFICIAL geometry (ENC): coastline, bridge deck at VERCLR, shallows, obstacles.
+- ILLUSTRATIVE (not to scale): terrain, buildings, trees, bridge towers and cables, ship shapes.
+- Official-mode risk colours are a visual band of the official CPA (≤0.25 / ≤0.5 nm), not scoring.
+- Verification: see TEST_RESULTS.md (e2e 69/69).

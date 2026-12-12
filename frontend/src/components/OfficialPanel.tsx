@@ -40,8 +40,8 @@ export function OfficialPanel({ sess, onError, notify }: {
       <div className="row-between"><h3>Resmî Senaryolar</h3>
         <span className={`tag ${off?.ready ? "tag-complete" : "tag-partial"}`} title={off?.checks.map((c) => `${c.ok ? "✓" : "✗"} ${c.check}: ${typeof c.detail === "string" ? c.detail : JSON.stringify(c.detail)}`).join("\n")}>
           {off ? (off.ready ? "ÇEVRİMDIŞI HAZIR" : "EKSİK VAR") : "…"}</span></div>
-      <p className="small dim">Resmî paket (paket_v1_kalan) senaryoları ve yüklenen yeni senaryolar. Karar adımı, fizik limitleri, bitiş ve CPA
-        ayarları dosyadan okunur. Puanlar yalnızca <b>yerel tahmindir</b> (resmî kontrol.py yarışma günü gelir).</p>
+      <p className="small dim">Resmî paket (v1 + final paketi): 7 final (göreli zaman, t0_ts = 0, gerçek iz yok) ve 3 açık senaryo. Karar adımı,
+        fizik limitleri, bitiş ve CPA ayarları dosyadan okunur. Final güvenlik sonuçları orijinal kontrol.py ile: Yarışma Merkezi › Final Sonuçları.</p>
       <div className="sc-list">
         {list?.map((s) => (
           <button key={s.key} className={`sc-item ${key === s.key ? "on" : ""}`} onClick={() => { if (s.key !== key) select(s); }} disabled={!s.ok || busy} title={s.error ?? s.path}>

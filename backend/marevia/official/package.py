@@ -68,11 +68,23 @@ class OfficialPackage:
         return self.bogaz.xy(lat, lon)
 
     def scenario_files(self) -> list[Path]:
+        """Open (açık) scenarios only: these define the leakage windows excluded from training."""
         return sorted((self.dir / "senaryolar").glob("*.json"))
+
+    def final_files(self) -> list[Path]:
+        """Final scenarios (finaller/), present only in an assembled final package. Never used for training."""
+        return sorted((self.dir / "finaller").glob("*.json"))
+
+    def all_scenario_files(self) -> list[Path]:
+        return self.final_files() + self.scenario_files()
+
+    def kontrol_py(self) -> Path | None:
+        p = self.dir / "kontrol.py"
+        return p if p.exists() else None
 
     def fingerprint(self) -> dict:
         out = {}
-        for rel in ("kod/bogaz.py", "kod/harita_kontrol.py", "veri/eksen.csv", "veri/statik_harita.geojson",
+        for rel in ("kontrol.py", "ornek/calistir.py", "kod/bogaz.py", "kod/harita_kontrol.py", "veri/eksen.csv", "veri/statik_harita.geojson",
                     "veri/harita_kapsami.geojson", "veri/gecis_katalogu.csv", "veri/kesilmis_gecisler.csv"):
             p = self.dir / rel
             if p.exists():

@@ -100,6 +100,28 @@ def cmd_train(a):
     cmd_calibrate(a)
 
 
+def cmd_compose(a):
+    """İki eğitilmiş adayın rota ve hız modellerini yeniden eğitmeden birleştirir (variant 'hybrid':
+    rota = delta adayının rota modeli, hız = axis adayının mutlak hız modeli). Doğrulama MAE'si gerçek veriyle hesaplanır."""
+    import hashlib
+    from .dataset import DATASET_VERSION
+    from .features import FEATURES
+    from .model import Policy, _metrics, load_policy, models_dir, save_policy
+    c, s_ = load_policy(a.course), load_policy(a.speed)
+    assert c.variant == "delta" and s_.variant == "axis", "rota delta, hız axis adayından gelmeli"
+    pol = Policy(a.name, "hybrid", c.algo if c.algo == s_.algo else f"{c.algo}+{s_.algo}", c.course_model, s_.speed_model, {})
+    data = pd.read_parquet(_ml_dir() / f"dataset_{DATASET_VERSION}.parquet")
+    va = data[data.split == "val"]
+    t = time.time()
+    cog, sog = pol.predict(va[FEATURES].to_numpy(float), va.axis_dir.to_numpy(), va.prev_cog.to_numpy(), va.prev_sog.to_numpy())
+    m = {"name": a.name, "algo": pol.algo, "variant": "hybrid", "fit_s": 0.0, "composed_from": {"course": c.name, "speed": s_.name},
+         "infer_ms_batch15": round(1000 * (time.time() - t) / max(1, len(va)) * 15, 3), "val": _metrics(va, cog, sog),
+         "n_train": c.meta.get("n_train"), "n_val": int(len(va)), "n_train_passages": c.meta.get("n_train_passages"),
+         "n_val_passages": c.meta.get("n_val_passages"), "seed": c.meta.get("seed")}
+    p = save_policy(pol, m)
+    print("yazıldı:", p, m["val"])
+
+
 def cmd_calibrate(a):
     from .safety import calibrate_d_crit
     print("shield calibration (train split only):", calibrate_d_crit())
@@ -111,8 +133,10 @@ def cmd_test(a):
     from .model import load_policy
     data = pd.read_parquet(_ml_dir() / f"dataset_{DATASET_VERSION}.parquet", columns=["passage_id", "split"])
     pids = sorted(data[data.split == a.split].passage_id.unique())[: a.n]
-    name = load_policy().name
-    pols = [(q, name if q.startswith("ai") else None) for q in a.policies.split(",")]
+    names = a.models.split(",") if a.models else [load_policy().name]
+    pols = []
+    for q in a.policies.split(","):
+        pols += [(q, n) for n in names] if q.startswith("ai") else [(q, None)]
     t = time.time()
     rows = evaluate_passages(pids, pols, workers=a.workers)
     agg = aggregate(rows)
@@ -181,7 +205,10 @@ def main(argv=None):
     sp.add_parser("calibrate").set_defaults(fn=cmd_calibrate)
     p = sp.add_parser("test"); p.add_argument("--split", default="test"); p.add_argument("--n", type=int, default=1000)
     p.add_argument("--policies", default="ai,ai_raw,baseline,recorded"); p.add_argument("--tag", default="")
+    p.add_argument("--models", default="", help="virgülle model adları (varsayılan: seçili model)")
     p.add_argument("--workers", type=int, default=4); p.set_defaults(fn=cmd_test)
+    p = sp.add_parser("compose"); p.add_argument("--course", required=True); p.add_argument("--speed", required=True)
+    p.add_argument("--name", required=True); p.set_defaults(fn=cmd_compose)
     p = sp.add_parser("run"); p.add_argument("scenario"); p.add_argument("--policy", default="ai"); p.add_argument("--out")
     p.set_defaults(fn=cmd_run)
     p = sp.add_parser("open"); p.add_argument("--out"); p.set_defaults(fn=cmd_open)

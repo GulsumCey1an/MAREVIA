@@ -354,3 +354,30 @@ table.cpa tr.sel td { background: #251a08; }
 .crit-plots figcaption { font-size: 11px; color: var(--dim); }
 .pre-box { white-space: pre-wrap; font-size: 11px; background: #07101a; border: 1px solid var(--line2); padding: 8px; max-height: 260px; overflow: auto; }
 .center-btn { font-weight: 600; }
+.legend .legend-h { margin-top: 6px; font-weight: 600; color: #cfe3f2; }
+.maplabel.bridge.enc { background: #2a1d06d9; border: 1px solid #ffb547; color: #ffd38a; padding: 1px 5px; border-radius: 3px; font-size: 10.5px; white-space: nowrap; }
+.cards { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.cards .card { background: #0d1a28; border: 1px solid #22384f; border-radius: 6px; padding: 6px 10px; min-width: 110px; display: flex; flex-direction: column; }
+.cards .card b { font-size: 18px; color: #e8f1f8; }
+.cards .card span { font-size: 11px; color: #8fa6bb; }
+.cards .card.warn { border-color: #b06a2a; }
+.va-img { max-width: 100%; display: block; margin: 6px 0; border-radius: 4px; background: #fff; }
+.insights .ins { border: 1px solid #22384f; border-radius: 6px; padding: 8px 12px; margin: 8px 0; background: #0b1622; }
+.insights .ins h4 { margin: 0 0 4px; color: #ffd38a; }
+.insights .ins p { margin: 4px 0; font-size: 13px; line-height: 1.45; }
+td.ok { color: #6fdc8c; } td.bad { color: #ff6b6b; font-weight: 600; }
+.safety.statik { margin-top: 6px; }
+
+.action-label { font-size: 18px; font-weight: 700; color: var(--accent); margin: 4px 0 2px; letter-spacing: .3px; }
+/* 3D köprü üstü: tam ekran + kaynak açıklaması */
+.bridge-canvas .gl { cursor: grab; touch-action: none; }
+.bridge-canvas .gl:active { cursor: grabbing; }
+.bridge-canvas .hud.legend3d { top: auto; bottom: 6px; left: 6px; right: 6px; font-size: 10px; line-height: 1.35; max-width: none; background: #06090dc4; pointer-events: none; }
+.bridge-canvas .hud.legend3d .ok { color: #4fd18b; } .bridge-canvas .hud.legend3d .warn { color: #ffb547; }
+.bridge h3 .seg.mini + .seg.mini { margin-left: 2px; }
+.bridge h3 { flex-wrap: wrap; }
+.bridge:fullscreen, .bridge.fs { background: #06090d; padding: 6px; margin: 0; display: flex; flex-direction: column; }
+.bridge:fullscreen .bridge-canvas { flex: 1; height: auto; }
+.bridge:fullscreen .hud { font-size: 13px; }
+.bridge:fullscreen .hud.legend3d { font-size: 12px; }
+.bridge-canvas .hud:not(.legend3d) { background: #06090da6; padding: 3px 7px; border-radius: 3px; }

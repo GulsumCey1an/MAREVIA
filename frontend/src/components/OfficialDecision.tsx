@@ -1,11 +1,43 @@
-import type { OfficialRun } from "../api/types";
+import { useEffect, useState } from "react";
+import { api } from "../api/client";
+import type { OfficialRun, Statik } from "../api/types";
 import { PHASE_TR, type OfficialSession } from "../officialSession";
-import { fmt, POLICY_TR, REASON_TR } from "../official";
+import { actionLabel, fmt, POLICY_TR, REASON_TR } from "../official";
 
 const d180 = (a: number) => ((a + 540) % 360) - 180;
 
 // Deterministic explanation built only from logged backend values of the current step (no LLM, no invented reasoning).
-export function OfficialDecision({ run, step }: { run: OfficialRun; step: number }) {
+const UYUM_TR: Record<string, string> = { "uyumlu": "uyumlu", "sınırda": "SINIRDA (belirsiz)", "olası uyumsuz": "OLASI UYUMSUZ (bant geniş, belirsiz)",
+  "bilinmiyor": "bilinmiyor (bant yok)", "su çekimi yok": "su çekimi bilinmiyor" };
+
+// EK statik güvenlik danışmanı: kara/sığlık/engel mesafesi, ileriye tehlike süresi, derinlik bandı uyumu, köprü VERCLR.
+// Resmî CPA/TCPA ve puanlama ile karıştırılmaz.
+export function StatikDanisman({ run, step, scenarioKey }: { run: OfficialRun; step: number; scenarioKey?: string }) {
+  const [st, setSt] = useState<Statik | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    setSt(null); setErr("");
+    if (!scenarioKey) return;
+    let ok = true;
+    api.offStatik(scenarioKey, run.policy).then((x) => ok && setSt(x)).catch((e) => ok && setErr(String(e instanceof Error ? e.message : e)));
+    return () => { ok = false; };
+  }, [scenarioKey, run]);
+  if (err) return <div className="small dim">Statik danışman: {err}</div>;
+  if (!st) return <div className="small dim">Statik danışman hesaplanıyor…</div>;
+  const a = st.adimlar[Math.min(step, st.adimlar.length - 1)];
+  const cls = a.seviye >= 2 ? "safety-no_safe_option" : a.seviye === 1 ? "safety-marginal" : "safety-clear";
+  return (
+    <div className={`safety statik ${cls}`} data-testid="statik-danisman" title={st.not}>
+      <b>Statik güvenlik (ek danışman): {a.seviye >= 2 ? "UYARI" : a.seviye === 1 ? "DİKKAT" : "UYGUN"}</b>
+      <div className="small">Kara {fmt(a.kara_m)} m · 0–10 m sığlık {fmt(a.sig_m)} m{a.engel_m !== null && ` · sabit engel ${fmt(a.engel_m)} m`}</div>
+      <div className="small">İleride (mevcut COG/SOG, 3 km) {a.ileri_tehlike_m === null ? "statik tehlike yok" : `tehlike ${fmt(a.ileri_tehlike_m)} m · ≈${fmt(a.ileri_tehlike_sn)} sn`}</div>
+      <div className="small">Derinlik bandı {a.derinlik_bandi ? `${a.derinlik_bandi[0]}–${a.derinlik_bandi[1] ?? "?"} m` : "—"} · su çekimi {fmt(run.scenario.gemi.draft_m, 1)} m → {UYUM_TR[a.derinlik_uyum] ?? a.derinlik_uyum}
+        {a.kopru_verclr_m !== null && <> · köprü altında, VERCLR {a.kopru_verclr_m} m (hava çekimi verisi yok)</>}</div>
+      <div className="small dim">Senaryo: min kara {fmt(st.ozet.min_kara_m)} m · min sığlık {fmt(st.ozet.min_sig_m)} m · uyarı {st.ozet.adim_seviye2} / dikkat {st.ozet.adim_seviye1} adım. Resmî karaya oturma ölçütü ayrıdır (HaritaKontrol).</div>
+    </div>);
+}
+
+export function OfficialDecision({ run, step, scenarioKey }: { run: OfficialRun; step: number; scenarioKey?: string }) {
   const r = run.trajectory[Math.min(step, run.trajectory.length - 1)];
   const prev = step > 0 ? run.trajectory[step - 1] : null;
   const sc = run.scenario;
@@ -25,6 +57,7 @@ export function OfficialDecision({ run, step }: { run: OfficialRun; step: number
             <dt title={`Adım başına rota ≤ ${sc.fizik.rota_degisim_max_derece}°, hız ≤ ${sc.fizik.hiz_degisim_max_kn} kn, SOG ${sc.fizik.sog_min_kn}–${sc.fizik.sog_max_kn} kn`}>Fizik limitli</dt>
             <dd className="mono">{fmt(r.limited_cog, 1)}° · {fmt(r.limited_sog, 2)} kn {r.phys_limited ? <span className="tag tag-partial">LİMİT</span> : null}</dd>
           </dl>)}
+        <div className="action-label" data-testid="eylem">{actionLabel(prev ? d180(r.cog - prev.cog) : null, prev ? r.sog - prev.sog : null)}</div>
         <div className="action-big">Uygulanan: <b>{fmt(r.cog, 1)}°</b> · <b>{fmt(r.sog, 2)} kn</b>
           {prev && <span className="small dim"> (Δ {fmt(d180(r.cog - prev.cog), 1)}°, {fmt(r.sog - prev.sog, 2)} kn)</span>}</div>
         {sh && (<div className={`safety ${sh.override ? "safety-marginal" : sh.no_admissible ? "safety-no_safe_option" : sh.traffic_warning ? "safety-marginal" : "safety-clear"}`}>
@@ -37,6 +70,7 @@ export function OfficialDecision({ run, step }: { run: OfficialRun; step: number
         </div>)}
         {!run.model && <div className="small dim">{POLICY_TR[run.policy][1]}</div>}
       </>)}
+      <StatikDanisman run={run} step={step} scenarioKey={scenarioKey} />
       <dl className="kv2 small">
         <dt title="Referans eksen boyunca ilerleme (s) ve eksene yanal uzaklık (e, sancak +)">Konum</dt>
         <dd>s {fmt((r.s_m ?? 0) / 1000, 2)} km {prog !== null && `(${fmt(prog)}%)`} · e {fmt(r.e_m)} m</dd>

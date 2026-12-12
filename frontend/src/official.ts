@@ -10,6 +10,8 @@ export const POLICY_TR: Record<OfficialPolicy, [string, string]> = {
 };
 
 export const REASON_TR: Record<string, string> = {
+  hull: "Model önerisi resmî kuralları sağlıyordu ama kısa ufukta gövdeler arası aralık (yöne göre dikdörtgen gövde, alt sınır) 25 m altına iniyordu; resmî kuralları da sağlayan en yakın seçenek uygulandı (mühendislik payı, resmî değil).",
+  collision: "Model önerisi kısa ufukta (≤ 2 dk) ya resmî trafik konumuna 50 m + 30 m tampon içinde yaklaşıyor ; en yakın uygun seçenek uygulandı. 30 m tampon mühendislik varsayımıdır.",
   grounding: "Model önerisi ufuk içinde resmî yasak alana (kara veya DRVAL2 ≤ 10 m) ya da kapsam dışına giriyordu; en yakın uygun seçenek uygulandı.",
   traffic: "Model önerisi ufuk içinde bir hedefle öngörülen ayrımı kritik eşiğin altına düşürüyordu; en yakın uygun seçenek uygulandı.",
   traffic_advisory: "UYARI (danışma): model önerisi ufuk içinde bir hedefle öngörülen ayrımı ölçülmüş kritik mesafenin altına düşürüyor. Trafik payı validasyonda fayda göstermediği için zorlayıcı değil; öneri uygulandı. Hedefler reaktif değildir (varsayım).",
@@ -37,8 +39,8 @@ export function officialFrame(run: OfficialRun, step: number): VizFrame {
   for (const g of fr?.targets ?? []) {
     const id = `T${g.id}`;
     vessels.push({
-      vessel_id: id, t: r.t, lat: g.lat_dr, lon: g.lon_dr, sog_kn: g.sog, cog_deg: g.cog, heading_deg: g.cog, is_own_ship: false,
-      name: `İz ${g.id}`, dims: g.len ? ({ length_m: g.len } as VesselState["dims"]) : null, source: "official", ship_type: g.type,
+      vessel_id: id, t: r.t, lat: g.lat_dr, lon: g.lon_dr, sog_kn: g.sog, cog_deg: g.cog, heading_deg: g.hdg ?? g.cog, is_own_ship: false,
+      name: `İz ${g.id}`, dims: g.len ? ({ length_m: g.len, beam_m: g.beam ?? undefined } as VesselState["dims"]) : null, source: "official", ship_type: g.type,
       quality: g.age_s > 60 ? "stale" : "measured", age_s: g.age_s, track_id: String(g.id),
     });
     const oc = offCpa.get(g.id);
@@ -83,3 +85,12 @@ export function runTracks(run: OfficialRun, step: number): GeoJSON.FeatureCollec
 }
 
 export const fmt = (v: unknown, d = 0) => (v === null || v === undefined || Number.isNaN(v as number) ? "—" : typeof v === "number" ? v.toFixed(d) : String(v));
+
+/** Uygulanan karardan (bir önceki adıma göre) Türkçe eylem etiketi. Eşikler: rota ±1°, hız ±0,1 kn. */
+export function actionLabel(dcog: number | null, dsog: number | null): string {
+  if (dcog === null || dsog === null) return "Başlangıç";
+  const p: string[] = [];
+  if (dcog > 1) p.push("Sancağa dön"); else if (dcog < -1) p.push("İskeleye dön");
+  if (dsog > 0.1) p.push("Hızlan"); else if (dsog < -0.1) p.push("Yavaşla");
+  return p.length ? p.join(" + ") : "Rotayı koru";
+}

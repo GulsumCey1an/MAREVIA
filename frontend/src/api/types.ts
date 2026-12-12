@@ -81,7 +81,8 @@ export interface BasemapValidation {
   basemap_source: string; days_sampled: number; days_total: number; moving_fixes: number; moving_fixes_on_land: number;
   moving_on_land_pct: number | null; tanker_transit_fixes: number; tanker_transit_fixes_on_land: number; interpretation: string;
 }
-export interface LocalLand { lat: number; lon: number; radius_m: number; polygons: { outer: [number, number][]; holes: [number, number][][] }[]; bridges?: { outer: [number, number][]; holes: [number, number][][] }[]; source: string; }
+export interface LocalLand { lat: number; lon: number; radius_m: number; polygons: { outer: [number, number][]; holes: [number, number][][] }[]; bridges?: { outer: [number, number][]; holes: [number, number][][] }[];
+  shallow?: { outer: [number, number][]; holes: [number, number][][] }[]; obstacles?: [number, number][]; main_bridges?: { verclr_m: number; ad: string | null; polys: { outer: [number, number][]; holes: [number, number][][] }[] }[]; source: string; }
 export interface DemoStep { id: string; kind: "synthetic" | "historical_replay" | "counterfactual"; title: string; say: string;
   scenario_hint?: string; ai?: boolean; dataset_id?: string; date?: string; track_id?: number; }
 export interface OfficialDataset { dataset_id: string; version: string; raw_files: number; ingested_days: number; pending_files: number; raw_bytes: number; }
@@ -158,7 +159,7 @@ export interface OfficialRules {
 }
 export interface OfficialTarget {
   id: number; lat: number; lon: number; lat_dr: number; lon_dr: number; sog: number | null; cog: number | null; age_s: number;
-  len: number | null; type: number | null; range_m: number; cpa_m: number; tcpa_s: number; bearing_deg?: number;
+  len: number | null; beam?: number | null; hdg?: number | null; type: number | null; range_m: number; cpa_m: number; tcpa_s: number; bearing_deg?: number;
 }
 export interface OfficialMetrics {
   official: { karaya_oturma_adimi: number; note: string };
@@ -190,6 +191,9 @@ export interface OfficialModelInfo {
   dataset?: Record<string, unknown> & { rows: number; rows_by_split: Record<string, number>; passages_by_split: Record<string, number>; excluded: Record<string, number>; split_rule: string };
   closed_loop?: Record<string, Record<string, Record<string, number>>>;
 }
+export interface StatikAdim { t: number; kara_m: number; sig_m: number; engel_m: number | null; ileri_tehlike_m: number | null; ileri_tehlike_sn: number | null;
+  derinlik_bandi: [number, number | null] | null; derinlik_uyum: string; kopru_verclr_m: number | null; seviye: number; }
+export interface Statik { not: string; varsayimlar: Record<string, unknown>; ozet: Record<string, unknown> & { min_kara_m: number; min_sig_m: number; min_ileri_tehlike_sn: number | null; adim_seviye2: number; adim_seviye1: number }; adimlar: StatikAdim[]; }
 export interface OfflineReport { ready: boolean; checks: { check: string; ok: boolean; detail: unknown }[]; }
 
 // Competition centre (/api/officialpkg/merkez) — real files only; scores are LOCAL ESTIMATES

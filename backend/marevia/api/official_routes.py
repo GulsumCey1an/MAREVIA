@@ -19,6 +19,20 @@ class RunRequest(BaseModel):
     policy: str = "ai"
 
 
+# Coğrafi eşleştirme (ENC'de ad alanı yok): VERCLR taşıyan köprü poligonunun merkezi bilinen köprü konumuna
+# ≤ 1.5 km ise adı verilir. Yalnız görsel etiket; güvenlik/puan hesabına girmez.
+KNOWN_BRIDGES = (("15 Temmuz Şehitler Köprüsü", 41.0456, 29.0342), ("Fatih Sultan Mehmet Köprüsü", 41.0912, 29.0612),
+                 ("Yavuz Sultan Selim Köprüsü", 41.2030, 29.1115), ("Galata Köprüsü (Haliç)", 41.0200, 28.9733))
+
+
+def bridge_name(feature) -> str | None:
+    from shapely.geometry import shape
+    c = shape(feature["geometry"]).centroid
+    best = min(KNOWN_BRIDGES, key=lambda k: (k[1] - c.y) ** 2 + ((k[2] - c.x) * 0.754) ** 2)
+    d_km = (((best[1] - c.y) ** 2 + ((best[2] - c.x) * 0.754) ** 2) ** 0.5) * 111.2
+    return best[0] if d_km <= 1.5 else None
+
+
 def register_official(app: FastAPI, s: Settings, state: dict) -> None:
     jobs = state["jobs"]
     runs: dict[str, dict] = {}
@@ -36,7 +50,7 @@ def register_official(app: FastAPI, s: Settings, state: dict) -> None:
     def scenario_index() -> dict[str, Path]:
         out = {}
         try:
-            for p in pkg_or_404().scenario_files():
+            for p in pkg_or_404().all_scenario_files():
                 out[f"pkg:{p.stem}"] = p
         except HTTPException:
             pass
@@ -62,7 +76,7 @@ def register_official(app: FastAPI, s: Settings, state: dict) -> None:
         p = ml / "package_info.json"
         out = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"package_dir": str(pkg.dir),
                                                                            "note": "run `python -m marevia.official.cli info` for statistics"}
-        out["rules_document"] = "NOT SUPPLIED — official scoring formula, CPA definition and submission schema unavailable"
+        out["rules_document"] = "Kurallar metni verildi; final paketinde kurallar PDF'i ve kontrol.py mevcut" if pkg.kontrol_py() else "Kurallar metni verildi (rules.py); kontrol.py bu pakette yok"
         return out
 
     @app.get("/api/officialpkg/map")
@@ -77,25 +91,38 @@ def register_official(app: FastAPI, s: Settings, state: dict) -> None:
         """Official ENC map in the dashboard's MapLayers structure (land, depth, shallow<=10 m, TSS, bridges, coverage)."""
         if "ml" not in cache:
             gj = official_map()
-            L: dict[str, list] = {k: [] for k in ("coverage", "depth", "shallow", "land", "tss_lane", "tss_separation", "bridge", "obstacle")}
+            import shapely
+            from shapely.geometry import mapping, shape
+            L: dict[str, list] = {k: [] for k in ("coverage", "depth", "shallow", "land", "tss_lane", "tss_separation", "bridge", "obstacle",
+                                                  "tss_arrow", "axis")}
             for f in gj["features"]:
-                p = f["properties"]; n = p.get("nesne")
+                p = f["properties"]; n = p.get("nesne"); gt = f["geometry"]["type"]
                 if n == "LNDARE":
-                    L["land"].append(f)
+                    # nokta tipi LNDARE = kaya/adacık: sabit engel olarak ayrı çizilir
+                    (L["obstacle"] if gt == "Point" else L["land"]).append(f)
                 elif n == "DEPARE":
-                    d1 = p.get("DRVAL1")
-                    L["depth"].append({**f, "properties": {**p, "depth_m": None if d1 is None else float(d1)}})
+                    d1, d2 = p.get("DRVAL1"), p.get("DRVAL2")
+                    band = None if d1 is None or d2 is None else f"{float(d1):g}–{float(d2):g} m"
+                    L["depth"].append({**f, "properties": {**p, "depth_m": None if d1 is None else float(d1), "band": band}})
                     if p.get("cls") == "shallow":
-                        L["shallow"].append(f)
+                        L["shallow"].append({**f, "properties": {**p, "band": band}})
                 elif n == "BRIDGE":
-                    L["bridge"].append(f)
+                    vc = p.get("VERCLR")
+                    ad = bridge_name(f) if vc is not None else None
+                    et = None if vc is None else f"{ad or 'Köprü'} · VERCLR {vc} m (düşey açıklık, toplam yükseklik değil)"
+                    L["bridge"].append({**f, "properties": {**p, "ad": ad, "etiket": et}})
                 elif n == "TSEZNE":
                     L["tss_separation"].append(f)
                 else:
                     L["tss_lane"].append(f)
+                    if n == "TSSLPT" and p.get("ORIENT") is not None and gt == "Polygon":
+                        c = shape(f["geometry"]).representative_point()
+                        L["tss_arrow"].append({"type": "Feature", "properties": {"orient": float(p["ORIENT"])},
+                                               "geometry": mapping(c)})
+            ek = pkg_or_404().eksen
+            L["axis"] = [{"type": "Feature", "properties": {"kind": "axis"},
+                          "geometry": {"type": "LineString", "coordinates": [[float(a), float(b)] for a, b in zip(ek.lon, ek.lat)]}}]
             L["coverage"] = gj["coverage"]["features"]
-            import shapely
-            from shapely.geometry import shape
             b = shapely.union_all([shape(f["geometry"]) for f in L["coverage"]]).bounds
             cache["ml"] = {"dataset_id": "official_enc", "synthetic": False, "bounds": list(b), "source": gj.get("source"),
                            "layers": {k: {"type": "FeatureCollection", "features": v} for k, v in L.items()}}
@@ -117,8 +144,16 @@ def register_official(app: FastAPI, s: Settings, state: dict) -> None:
             land = [x for x in g("LNDARE") if x.geom_type in ("Polygon", "MultiPolygon")]
             # bridge lines get a ~12 m display width (3D drawing only; never used for safety checks)
             br = [x if x.geom_type in ("Polygon", "MultiPolygon") else x.buffer(0.00011) for x in g("BRIDGE")]
-            cache["geoms"] = (unary_union(land) if land else None, unary_union(br) if br else None)
-        land, br = cache["geoms"]
+            # VERCLR taşıyan ana köprüler: tabliye alt yüksekliği = ölçülmüş düşey açıklık (3D'de gerçek yükseklikte)
+            main = [(shape(f["geometry"]), float(f["properties"]["VERCLR"]), bridge_name(f)) for f in gj["features"]
+                    if f["properties"].get("nesne") == "BRIDGE" and f["properties"].get("VERCLR") is not None]
+            sh = [shape(f["geometry"]) for f in gj["features"] if f["properties"].get("nesne") == "DEPARE"
+                  and f["properties"].get("DRVAL2") is not None and float(f["properties"]["DRVAL2"]) <= 10.0
+                  and f["geometry"]["type"] in ("Polygon", "MultiPolygon")]
+            pts = [x for x in g("LNDARE") if x.geom_type == "Point"]
+            cache["geoms"] = (unary_union(land) if land else None, unary_union(br) if br else None,
+                              unary_union(sh) if sh else None, pts, main)
+        land, br, sh, pts, main = cache["geoms"]
         radius_m = min(max(radius_m, 500.0), 15000.0)
         k = float(np.cos(np.radians(lat)))
         dlat, dlon = radius_m / 111_320, radius_m / (111_320 * k)
@@ -143,8 +178,15 @@ def register_official(app: FastAPI, s: Settings, state: dict) -> None:
                 out.append({"outer": np.column_stack([np.round(x, 1), np.round(y, 1)]).tolist(), "holes": holes})
             return out
 
-        return {"lat": lat, "lon": lon, "radius_m": radius_m, "polygons": polys(land), "bridges": polys(br),
-                "source": "Resmî ENC haritası (LNDARE/BRIDGE)"}
+        obst = []
+        for q in pts:
+            if win.contains(q):
+                ox, oy = proj.to_xy(np.array([q.y]), np.array([q.x]))
+                obst.append([round(float(ox[0]), 1), round(float(oy[0]), 1)])
+        ana = [{"verclr_m": vc, "ad": ad, "polys": polys(gm)} for gm, vc, ad in main if gm.intersects(win)]
+        return {"lat": lat, "lon": lon, "radius_m": radius_m, "polygons": polys(land), "bridges": polys(br), "main_bridges": ana,
+                "shallow": polys(sh), "obstacles": obst,
+                "source": "Resmî ENC haritası (LNDARE/BRIDGE/DEPARE≤10 m)"}
 
     @app.get("/api/officialpkg/axis")
     def axis():
@@ -214,6 +256,43 @@ def register_official(app: FastAPI, s: Settings, state: dict) -> None:
                 raise HTTPException(404, "run not found")
             runs[rk] = json.loads(p.read_text(encoding="utf-8"))
         return runs[rk]
+
+    @app.get("/api/officialpkg/statik")
+    def statik(scenario: str, policy: str):
+        """EK statik güvenlik danışmanı (kara/sığlık/engel mesafesi, ileriye tehlike süresi, derinlik bandı uyumu,
+        köprü VERCLR). Resmî çıktıları ve puanlamayı DEĞİŞTİRMEZ."""
+        from ..official.statik import advisor
+        rk = _run_key(scenario, policy)
+        if ("statik", rk) not in cache:
+            r = get_run(scenario, policy)
+            draft = (r.get("scenario") or {}).get("gemi", {}).get("draft_m")
+            cache[("statik", rk)] = advisor(pkg_or_404(), r["trajectory"], None if draft is None else float(draft))
+        return cache[("statik", rk)]
+
+    @app.get("/api/officialpkg/veri_analizi")
+    def veri_analizi():
+        p = ml / "veri_analizi" / "veri_analizi.json"
+        if not p.exists():
+            raise HTTPException(404, "veri analizi yok: `python tools/veri_analizi.py` çalıştırın")
+        return json.loads(p.read_text(encoding="utf-8"))
+
+    @app.get("/api/officialpkg/veri_analizi/{name}")
+    def veri_analizi_png(name: str):
+        from fastapi.responses import FileResponse
+        if not re.fullmatch(r"[a-z0-9_]+\.png", name):
+            raise HTTPException(404, "yok")
+        p = ml / "veri_analizi" / name
+        if not p.exists():
+            raise HTTPException(404, "yok")
+        return FileResponse(p, media_type="image/png")
+
+    @app.get("/api/officialpkg/finaller")
+    def finaller():
+        """Final sonuç tablosu (teslim hattının ürettiği gerçek dosyalardan)."""
+        p = s.derived_dir / "final_sonuclari.json"
+        if not p.exists():
+            raise HTTPException(404, "final sonuçları yok: `python tools/final_ozet.py` çalıştırın")
+        return json.loads(p.read_text(encoding="utf-8"))
 
     @app.get("/api/officialpkg/runs")
     def list_runs():

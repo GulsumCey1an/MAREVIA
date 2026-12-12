@@ -46,8 +46,8 @@ def calistir(senaryo: Path, cikti: Path, policy: str = "ai") -> dict:
     with open(cikti / f"iz_{sid}.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["t", "ts", "lat", "lon", "cog", "sog"])
-        for row in r["iz"]:
-            w.writerow([_num(row["t"], 0), _num(row["ts"], 0), _num(row["lat"], 8), _num(row["lon"], 8),
+        for i, row in enumerate(r["iz"]):  # t = adım numarası (0, 1, 2, …); ts = t0_ts + 30·t
+            w.writerow([i, _num(row["ts"], 0), _num(row["lat"], 8), _num(row["lon"], 8),
                         _num(row["cog"], 6), _num(row["sog"], 6)])
     with open(cikti / f"cpa_{sid}.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)

@@ -79,6 +79,9 @@ class Policy:
         if self.variant == "axis":
             cog = (np.asarray(axis_dir) + yc) % 360.0
             sog = ys
+        elif self.variant == "hybrid":  # rota: delta modeli (değişim), hız: mutlak hız modeli (kapalı döngüde birikmez)
+            cog = (np.asarray(prev_cog) + yc) % 360.0
+            sog = ys
         else:
             cog = (np.asarray(prev_cog) + yc) % 360.0
             sog = np.asarray(prev_sog) + ys

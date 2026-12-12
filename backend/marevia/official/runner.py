@@ -88,7 +88,9 @@ def _targets(ctx: Ctx, snap: pd.DataFrame) -> Targets:
     c = np.radians(np.nan_to_num(cog, nan=0.0))
     return Targets(np.asarray(ex), np.asarray(ey), v * np.sin(c), v * np.cos(c), cog, sog,
                    snap.length_m.to_numpy(float) if "length_m" in snap else np.full(len(snap), np.nan),
-                   snap.track_id.tolist())
+                   snap.track_id.tolist(),
+                   beam=snap.beam_m.to_numpy(float) if "beam_m" in snap else None,
+                   hdg=np.where(np.isfinite(hd := snap.heading.to_numpy(float)), hd, cog) if "heading" in snap else cog)
 
 
 def _axis_point(axis: Axis, s: float):
@@ -208,6 +210,8 @@ def run_scenario(sc: Scenario, policy: str = "ai", model: Policy | None = None, 
                  "sog": None if pd.isna(r.sog) else float(r.sog),
                  "cog": None if pd.isna(r.cog) else float(r.cog), "age_s": float(r.age_s),
                  "len": None if "length_m" not in fr or pd.isna(r.length_m) else float(r.length_m),
+                 "beam": None if "beam_m" not in fr or pd.isna(r.beam_m) else float(r.beam_m),
+                 "hdg": None if "heading" not in fr or pd.isna(r.heading) else float(r.heading),
                  "type": None if "ship_type" not in fr or pd.isna(r.ship_type) else int(r.ship_type),
                  "range_m": float(rng[near][i]), "cpa_m": float(cpa[near][i]), "tcpa_s": float(tcpa[near][i]),
                  "bearing_deg": float(brg[near][i])}
@@ -319,7 +323,7 @@ def evaluate(sc: Scenario, traj: pd.DataFrame, traffic: CausalTraffic, ctx: Ctx,
     if "phys_limited" in traj:
         m["unofficial"]["model_proposals_phys_limited"] = int(traj.phys_limited.astype("boolean").fillna(False).sum())
     m["unofficial"]["official_score"] = None
-    m["unofficial"]["official_score_note"] = "rules document (scoring formula) not supplied; no official score computed"
+    m["unofficial"]["official_score_note"] = "scored by the jury (criteria 1-3 need the hidden real track); not computed here"
     return m
 
 

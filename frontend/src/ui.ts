@@ -5,12 +5,12 @@ export type UiMode = "jury" | "advanced";
 
 export interface LayerVis {
   coast: boolean; labels: boolean; marks: boolean; online: boolean; route: boolean; corridor: boolean; predictions: boolean;
-  cpa: boolean; cpaAll: boolean; vectors: boolean; anomalies: boolean; dim: boolean; follow: boolean; tracks: boolean;
+  cpa: boolean; cpaAll: boolean; vectors: boolean; anomalies: boolean; dim: boolean; follow: boolean; tracks: boolean; domain: boolean;
 }
 
 export const DEFAULT_VIS: LayerVis = {
   coast: true, labels: true, marks: true, online: false, route: true, corridor: true, predictions: true,
-  cpa: true, cpaAll: false, vectors: true, anomalies: true, dim: true, follow: false, tracks: true,
+  cpa: true, cpaAll: false, vectors: true, anomalies: true, dim: true, follow: false, tracks: true, domain: true,
 };
 
 export const LEVEL_COLOR: Record<RiskLevel, string> = {

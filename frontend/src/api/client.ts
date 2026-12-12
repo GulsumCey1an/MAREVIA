@@ -1,7 +1,7 @@
 import type {
   Anomalies, BasemapValidation, DemoStep, LocalLand, VersionInfo,
   AuditItem, Comparison, DatasetInfo, Health, Heatmap, Job, MapLayers, OfficialDataset, OfficialDay, ScenarioEntry, SchemaReport,
-  SessionInfo, SimClockState, OfficialScenarioSummary, OfficialRun, OfficialRunSummary, OfficialModelInfo, OfflineReport, OfficialPolicy, TankerRow, TimelinePoint, ValidationReport, VizFrame, WhatIf, Merkez } from "./types";
+  SessionInfo, SimClockState, OfficialScenarioSummary, OfficialRun, OfficialRunSummary, OfficialModelInfo, OfflineReport, OfficialPolicy, TankerRow, TimelinePoint, ValidationReport, VizFrame, WhatIf, Merkez, Statik } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -37,6 +37,9 @@ export const api = {
   offUpload: (file: File) => { const fd = new FormData(); fd.append("file", file); return req<OfficialScenarioSummary>("/api/officialpkg/scenarios/upload", { method: "POST", body: fd }); },
   health: () => req<Health>("/api/health"),
   merkez: () => req<Merkez>("/api/officialpkg/merkez"),
+  offStatik: (scenario: string, policy: OfficialPolicy) => req<Statik>(`/api/officialpkg/statik?scenario=${enc(scenario)}&policy=${enc(policy)}`),
+  veriAnalizi: () => req<Record<string, any>>("/api/officialpkg/veri_analizi"),
+  finaller: () => req<Record<string, any>>("/api/officialpkg/finaller"),
   datasets: () => req<DatasetInfo[]>("/api/datasets"),
   schema: (ds: string, file: string) => req<SchemaReport>(`/api/datasets/${enc(ds)}/schema?file=${enc(file)}`),
   normalize: (ds: string, file: string) => post<ValidationReport>(`/api/datasets/${enc(ds)}/normalize?file=${enc(file)}`),

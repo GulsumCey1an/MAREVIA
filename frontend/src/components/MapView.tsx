@@ -21,11 +21,26 @@ const STYLE: StyleSpecification = {
   layers: [{ id: "bg", type: "background", paint: { "background-color": "#06090d" } }],
 };
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
-const MAP_LAYERS = ["coverage", "depth", "shallow", "land", "tss_lane", "tss_separation", "bridge", "obstacle"] as const;
+const MAP_LAYERS = ["coverage", "depth", "shallow", "land", "tss_lane", "tss_separation", "bridge", "obstacle", "tss_arrow", "axis"] as const;
+// Resmî ENC derinlik bantları (DRVAL1, m) — 0–10 m sığlık ayrıca kırmızı tonla vurgulanır
+export const DEPTH_BANDS: [number, string, string][] = [[10, "#4f9fc0", "10–20 m"], [20, "#2f7ea3", "20–50 m"], [50, "#1d5f82", "50–100 m"], [100, "#123f5c", "100–200 m"]];
 const VECTOR_MIN = 6;
 const LEVELS: RiskLevel[] = ["critical", "high", "medium", "low", "none", "unknown"];
 const RANK: Record<string, number> = { critical: 5, high: 4, medium: 3, low: 2, unknown: 1, none: 0 };
 const SEV_COLOR: Record<string, string> = { high: "#ff4d5e", medium: "#ffb547", low: "#6fb7ff" };
+
+// Mühendislik güvenlik alanı (RESMÎ DEĞİL; yasal mesafe değil). Gövde merkezinden: ileri L/2 + max(L/2, 1 dk yol),
+// geri 0.75 L, yanlar B/2 + max(B, L/4). Aynı tanım backend/tools/govde_tani.py içindedir.
+function domainRect(v: VesselState): GeoJSON.Feature | null {
+  const L = v.dims?.length_m, B = v.dims?.beam_m;
+  if (!L || !B) return null;
+  const h = v.heading_deg ?? v.cog_deg ?? 0;
+  const fwd = L / 2 + Math.max(L / 2, 60 * (v.sog_kn ?? 0) * KN), aft = 0.75 * L, side = B / 2 + Math.max(B, L / 4);
+  const pts: [number, number][] = [[side, fwd], [side, -aft], [-side, -aft], [-side, fwd]];
+  const ring = pts.map(([x, y]) => project(v.lat, v.lon, (Math.atan2(x, y) * 180) / Math.PI + h, Math.hypot(x, y)));
+  ring.push(ring[0]);
+  return { type: "Feature", geometry: { type: "Polygon", coordinates: [ring] }, properties: { own: v.is_own_ship } };
+}
 
 function hull(v: VesselState, level: string, dim: boolean): GeoJSON.Feature {
   const L = v.dims?.length_m ?? 50, B = v.dims?.beam_m ?? 10;
@@ -84,6 +99,7 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
   const [bmState, setBmState] = useState<"loading" | "ok" | "missing">("loading");
   const [panel, setPanel] = useState(false); void compact;
   const [legendOpen, setLegendOpen] = useState(() => window.innerHeight >= 900);
+  const encLabels = useRef<Marker[]>([]);
   const attrib = useRef<AttributionControl | null>(null);
   const officialMap = layers?.dataset_id === "official_enc";
   const fitted = useRef<string | null>(null);
@@ -102,9 +118,10 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
     popup.current = new Popup({ closeButton: false, closeOnClick: false, offset: 14, maxWidth: "320px", className: "vtip" });
     m.on("load", () => {
       for (const l of MAP_LAYERS) m.addSource(`map-${l}`, { type: "geojson", data: EMPTY });
-      for (const s of ["bm-land", "bm-bridge", "bm-mark", "tracks", "hulls", "vessels", "ownpt", "vectors", "cpa", "route", "heat", "whatif",
+      for (const s of ["bm-land", "bm-bridge", "bm-mark", "tracks", "hulls", "domain", "vessels", "ownpt", "vectors", "cpa", "route", "heat", "whatif",
         "pred-line", "pred-unc", "anom"]) m.addSource(s, { type: "geojson", data: EMPTY });
       m.addImage("own", arrowImage("#3dd6d0", true));
+      m.addImage("tss", arrowImage("#b9a9ff"));
       m.addImage("sel", arrowImage("#ffb547", true));
       for (const l of LEVELS) m.addImage(`t-${l}`, arrowImage(LEVEL_COLOR[l]));
       // geographic basemap (visual): water tint + land
@@ -117,18 +134,25 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
         "circle-stroke-color": "#06090d", "circle-stroke-width": 1 } });
       m.addLayer({ id: "coverage-fill", type: "fill", source: "map-coverage", paint: { "fill-color": "#0b1a2a" } });
       m.addLayer({ id: "coverage-line", type: "line", source: "map-coverage", paint: { "line-color": "#41607e", "line-dasharray": [3, 3], "line-width": 1 } });
-      m.addLayer({ id: "depth-fill", type: "fill", source: "map-depth", paint: {
-        "fill-color": ["interpolate", ["linear"], ["coalesce", ["get", "depth_m"], 0], 0, "#2a6f8f", 10, "#18506e", 30, "#0f3552", 60, "#0b2740"] } });
-      m.addLayer({ id: "shallow-fill", type: "fill", source: "map-shallow", paint: { "fill-color": "#c0703a", "fill-opacity": 0.28 } });
-      m.addLayer({ id: "shallow-line", type: "line", source: "map-shallow", paint: { "line-color": "#e08a4a", "line-width": 0.8, "line-opacity": 0.7 } });
-      m.addLayer({ id: "land-fill", type: "fill", source: "map-land", paint: { "fill-color": "#1e2520" } });
-      m.addLayer({ id: "land-line", type: "line", source: "map-land", paint: { "line-color": "#5b6b58", "line-width": 1 } });
+      m.addLayer({ id: "depth-fill", type: "fill", source: "map-depth", filter: ["==", ["geometry-type"], "Polygon"], paint: {
+        "fill-color": ["step", ["coalesce", ["get", "depth_m"], 0], "#4f9fc0", 10, "#4f9fc0", 20, "#2f7ea3", 50, "#1d5f82", 100, "#123f5c"] } });
+      m.addLayer({ id: "depth-line", type: "line", source: "map-depth", paint: { "line-color": "#8cc7e0", "line-width": 0.4, "line-opacity": 0.35 } });
+      m.addLayer({ id: "shallow-fill", type: "fill", source: "map-shallow", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#e2553f", "fill-opacity": 0.55 } });
+      m.addLayer({ id: "shallow-line", type: "line", source: "map-shallow", paint: { "line-color": "#ff8a6b", "line-width": 1.2, "line-opacity": 0.95 } });
+      m.addLayer({ id: "land-fill", type: "fill", source: "map-land", paint: { "fill-color": "#4a5a3f" } });
+      m.addLayer({ id: "land-line", type: "line", source: "map-land", paint: { "line-color": "#c9d6b0", "line-width": 1.2 } });
+      m.addLayer({ id: "axis-line", type: "line", source: "map-axis", paint: { "line-color": "#f2f5f7", "line-width": 1.2, "line-opacity": 0.6, "line-dasharray": [4, 3] } });
       m.addLayer({ id: "tss-fill", type: "fill", source: "map-tss_lane", paint: { "fill-color": "#7d6bd6", "fill-opacity": 0.08 } });
       m.addLayer({ id: "tss-line", type: "line", source: "map-tss_lane", paint: { "line-color": "#9b8cf0", "line-width": 1, "line-dasharray": [6, 4] } });
       m.addLayer({ id: "sep-fill", type: "fill", source: "map-tss_separation", paint: { "fill-color": "#c25bd6", "fill-opacity": 0.35 } });
-      m.addLayer({ id: "bridge-fill", type: "fill", source: "map-bridge", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#ffb547", "fill-opacity": 0.55 } });
+      m.addLayer({ id: "bridge-fill", type: "fill", source: "map-bridge", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#ffb547", "fill-opacity": 0.45 } });
+      m.addLayer({ id: "bridge-outline", type: "line", source: "map-bridge", filter: ["==", ["geometry-type"], "Polygon"], paint: { "line-color": "#ffd38a", "line-width": 1.5 } });
       m.addLayer({ id: "bridge-line", type: "line", source: "map-bridge", filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": "#ffb547", "line-width": 3, "line-opacity": 0.85 } });
-      m.addLayer({ id: "obstacle-fill", type: "fill", source: "map-obstacle", paint: { "fill-color": "#ff4d5e", "fill-opacity": 0.8 } });
+      m.addLayer({ id: "obstacle-fill", type: "fill", source: "map-obstacle", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#ff4d5e", "fill-opacity": 0.8 } });
+      m.addLayer({ id: "obstacle-pt", type: "circle", source: "map-obstacle", filter: ["==", ["geometry-type"], "Point"], paint: {
+        "circle-radius": 5, "circle-color": "#ff4d5e", "circle-stroke-color": "#ffffff", "circle-stroke-width": 1.5 } });
+      m.addLayer({ id: "tss-arrow", type: "symbol", source: "map-tss_arrow", layout: { "icon-image": "tss", "icon-size": 0.55,
+        "icon-rotate": ["get", "orient"], "icon-rotation-alignment": "map", "icon-allow-overlap": true } });
       m.addLayer({ id: "heat", type: "circle", source: "heat", paint: {
         "circle-radius": ["interpolate", ["exponential", 2], ["zoom"], 10, 2, 13, 12, 15, 45],
         "circle-color": ["interpolate", ["linear"], ["get", "v"], 0.05, "#1d8f8b", 0.4, "#ffb547", 0.8, "#ff4d5e"],
@@ -152,11 +176,13 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
         "circle-stroke-color": ["get", "color"], "circle-stroke-width": 2 } });
       m.addLayer({ id: "own-halo", type: "circle", source: "ownpt", paint: { "circle-radius": 26, "circle-color": "#3dd6d0", "circle-opacity": 0.12,
         "circle-stroke-color": "#3dd6d0", "circle-stroke-width": 2, "circle-stroke-opacity": 0.9 } });
-      m.addLayer({ id: "hulls", type: "fill", source: "hulls", minzoom: 13, paint: {
+      m.addLayer({ id: "domain", type: "line", source: "domain", minzoom: 12, paint: { "line-color": ["case", ["get", "own"], "#3dd6d0", "#c7d3de"],
+        "line-width": 1.3, "line-dasharray": [3, 2], "line-opacity": 0.85 } });
+      m.addLayer({ id: "hulls", type: "fill", source: "hulls", minzoom: 12, paint: {
         "fill-color": ["case", ["get", "own"], "#3dd6d0", ["match", ["get", "level"], "critical", LEVEL_COLOR.critical, "high", LEVEL_COLOR.high,
           "medium", LEVEL_COLOR.medium, "low", LEVEL_COLOR.low, "unknown", LEVEL_COLOR.unknown, "#c7d3de"]],
         "fill-opacity": ["case", ["get", "dim"], 0.3, 0.9] } });
-      m.addLayer({ id: "vessels", type: "symbol", source: "vessels", maxzoom: 15, layout: {
+      m.addLayer({ id: "vessels", type: "symbol", source: "vessels", maxzoom: 13, layout: {
         "icon-image": ["get", "icon"], "icon-rotate": ["get", "hdg"], "icon-rotation-alignment": "map", "icon-allow-overlap": true,
         "icon-size": ["case", ["get", "own"], 0.9, ["get", "big"], 0.75, 0.6], "symbol-sort-key": ["get", "rank"] },
         paint: { "icon-opacity": ["case", ["get", "dim"], 0.3, 1] } });
@@ -197,7 +223,7 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
           else if (f.geometry.type === "MultiLineString") { const c = f.geometry.coordinates[0]; ll = c[Math.floor(c.length / 2)] as [number, number]; }
           else continue;
           const e = document.createElement("div");
-          e.className = p.layer === "bridge" ? "maplabel bridge" : `maplabel ${p.place}`;
+          e.className = p.layer === "bridge" ? "maplabel bridge osm" : `maplabel ${p.place}`;
           e.textContent = p.layer === "bridge" ? `⌇ ${p.name}` : String(p.name);
           const minZ = p.layer === "bridge" ? 11 : p.place === "city" ? 9 : p.place === "town" ? 10.5 : p.place === "village" ? 12 : 13.5;
           labels.current.push({ m: new Marker({ element: e }).setLngLat(ll).addTo(m), minZ });
@@ -229,24 +255,42 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
     set(["vectors"], vis.vectors);
     set(["anom"], vis.anomalies);
     set(["tracks"], vis.tracks);
-    const lab = vis.labels && coast;
-    for (const l of labels.current) l.m.getElement().style.visibility = lab ? "" : "hidden";
-  }, [vis, ready, layers?.synthetic, bmState]);
+    // Yer adları (OSM, ODbL) resmî modda da gösterilebilir: yalnız görsel yönlendirme; model girdisine ve güvenlik
+    // hesaplarına girmez. OSM köprü adları resmî modda gizli (ENC köprü etiketleri kullanılır).
+    const lab = vis.labels && (coast || layers?.dataset_id === "official_enc");
+    for (const l of labels.current) {
+      const el = l.m.getElement();
+      el.style.visibility = lab && !(noOsm && el.classList.contains("osm")) ? "" : "hidden";
+    }
+  }, [vis, ready, layers?.synthetic, layers?.dataset_id, bmState]);
 
   // OSM attribution only while the OSM basemap is shown (official workspace = competition data only)
   useEffect(() => {
     const m = map.current, a = attrib.current;
     if (!m || !a) return;
-    const want = !officialMap && !layers?.synthetic;
+    const want = !layers?.synthetic && (!officialMap || vis.labels);   // ODbL: yer adları görünürken atıf zorunlu
     if (want && !m.hasControl(a)) m.addControl(a, "bottom-right");
     if (!want && m.hasControl(a)) m.removeControl(a);
-  }, [officialMap, layers?.synthetic, ready]);
+  }, [officialMap, layers?.synthetic, ready, vis.labels]);
 
   // static map layers (synthetic/official chart)
   useEffect(() => {
     const m = map.current;
     if (!m || !ready) return;
     for (const l of MAP_LAYERS) (m.getSource(`map-${l}`) as GeoJSONSource).setData(layers?.layers[l] ?? EMPTY);
+    // köprü VERCLR etiketleri (yalnızca haritada VERCLR değeri olan köprüler)
+    for (const mk of encLabels.current) mk.remove();
+    encLabels.current = [];
+    for (const f of layers?.layers.bridge?.features ?? []) {
+      const et = f.properties?.etiket;
+      if (!et || f.geometry.type !== "Polygon") continue;
+      const ring = (f.geometry as GeoJSON.Polygon).coordinates[0];
+      const lon = ring.reduce((a, c) => a + c[0], 0) / ring.length, lat = ring.reduce((a, c) => a + c[1], 0) / ring.length;
+      const e = document.createElement("div");
+      e.className = "maplabel bridge enc"; e.textContent = `⌇ ${String(et).split(" (düşey")[0]}`;
+      e.title = "Resmî ENC BRIDGE nesnesi. VERCLR = düşey açıklık (m), köprünün toplam yüksekliği değildir. Ad, poligonun konumuna göre eşlendi (ENC'de ad alanı yok). Köprü ayağı geometrisi haritada yok. Tankerin hava çekimi pakette yok: uygunluk değerlendirilemez.";
+      encLabels.current.push(new Marker({ element: e }).setLngLat([lon, lat]).addTo(m));
+    }
     if (layers?.bounds && fitted.current !== layers.dataset_id) {
       const [a, b, c, d] = layers.bounds;
       m.fitBounds([[a, b], [c, d]], { padding: 30, duration: 600 });
@@ -298,6 +342,9 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
     (m.getSource("ownpt") as GeoJSONSource).setData(own ? { type: "FeatureCollection", features: [{ type: "Feature", properties: {},
       geometry: { type: "Point", coordinates: [own.lon, own.lat] } }] } : EMPTY);
     (m.getSource("hulls") as GeoJSONSource).setData({ type: "FeatureCollection", features: vs.map((v) => hull(v, levelOf(v), dimOf(v))) });
+    // güvenlik alanı: kendi gemi + yakın (≤ 1 nm) boyutu bilinen hedefler; kalabalığı azaltmak için uzaktakiler çizilmez
+    const near = (v: VesselState) => v.is_own_ship || (!!own && Math.hypot((v.lat - own.lat) * 111320, (v.lon - own.lon) * 111320 * Math.cos((own.lat * Math.PI) / 180)) < 1852);
+    (m.getSource("domain") as GeoJSONSource).setData({ type: "FeatureCollection", features: vis.domain ? vs.filter(near).map(domainRect).filter((f): f is GeoJSON.Feature => !!f) : [] });
     (m.getSource("vectors") as GeoJSONSource).setData({ type: "FeatureCollection", features: vs.filter((v) => v.sog_kn && v.cog_deg != null).map((v) => ({
       type: "Feature", properties: { own: v.is_own_ship, dim: dimOf(v), color: LEVEL_COLOR[(levelOf(v) as RiskLevel)] ?? "#c7d3de" },
       geometry: { type: "LineString", coordinates: [[v.lon, v.lat], project(v.lat, v.lon, v.cog_deg!, v.sog_kn! * KN * VECTOR_MIN * 60)] } })) });
@@ -387,6 +434,7 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
             {T("cpa", "CPA hatları (riskli)", "En yakın geçiş anındaki iki konumu birleştirir; yalnız ORTA ve üstü riskli en fazla 6 hedef")}
             {T("cpaAll", "Tüm CPA hatları", "Risk seviyesinden bağımsız tüm yaklaşan hedefler (kalabalık olabilir)")}
             {T("vectors", `${VECTOR_MIN} dk hız vektörleri`, `Her geminin ${VECTOR_MIN} dakika sonraki konumunu gösteren çizgi (sabit rota/hız)`)}
+            {T("domain", "Dikdörtgen güvenlik alanı", "Gövde (dolu) gerçek boy × genişlikte, pruva yönüne döndürülmüş. Kesikli dikdörtgen = mühendislik güvenlik alanı: ileri L/2+max(L/2, 1 dk yol), geri 0,75L, yanlar B/2+max(B, L/4). Resmî 50 m çarpışma kuralı DEĞİLDİR; yasal mesafe iddiası yoktur. Anten ofseti veride yok: referans = gövde merkezi.")}
             {T("dim", "İlgisiz hedefleri soluklaştır", "Risk taşımayan hedefler soluk çizilir")}
             {T("anomalies", "Anomaliler", "Kural tabanlı AIS anomalileri (Anomali sekmesinden yüklenir)")}
             {T("tracks", "Yüklenen izler", "Veri sekmesinden gösterilen AIS izleri")}
@@ -397,6 +445,15 @@ export function MapView({ layers, frame, tracks, selected, onSelect, route, heat
         {legendOpen ? "Lejant ▾" : "Lejant ▸"}</button>
       {legendOpen && <div className="legend">
         <div><i className="sw ring" style={{ borderColor: "#3dd6d0" }} />Kendi tanker <i className="sw" style={{ background: "#ffb547" }} />Seçili hedef</div>
+        {vis.domain && <div title="Yakınlaştırınca (zoom ≥ 12) gemiler gerçek boy × genişlikte gövde olarak çizilir"><i className="ln dash" style={{ borderColor: "#3dd6d0" }} />Güvenlik alanı (mühendislik, resmî değil) · dolu şekil = gerçek ölçekli gövde</div>}
+        {officialMap && <>
+          <div className="legend-h">Resmî ENC haritası (1:22.000)</div>
+          <div><i className="sw" style={{ background: "#4a5a3f", border: "1px solid #c9d6b0" }} />Kara (LNDARE) <i className="sw" style={{ background: "#e2553f" }} />Derinlik 0–10 m = karaya oturma</div>
+          <div>{DEPTH_BANDS.map(([, c, l]) => <span key={l}><i className="sw" style={{ background: c }} />{l} </span>)}</div>
+          <div><i className="sw" style={{ background: "#ffb547" }} />Köprü (BRIDGE, VERCLR m) <i className="sw" style={{ background: "#ff4d5e", borderRadius: 8 }} />Sabit engel (LNDARE nokta)</div>
+          <div><i className="ln dash" style={{ borderColor: "#9b8cf0" }} />Trafik şeridi (TSSLPT) · ▲ ORIENT yönü <i className="sw" style={{ background: "#c25bd6" }} />Ayırım bölgesi</div>
+          <div><i className="ln dash" style={{ borderColor: "#f2f5f7" }} />Referans eksen (s, e) <i className="ln dash" style={{ borderColor: "#41607e" }} />Harita kapsamı</div>
+        </>}
         <div>{(["critical", "high", "medium", "low", "none"] as RiskLevel[]).map((l) => <span key={l}><i className="sw" style={{ background: LEVEL_COLOR[l] }} />{LEVEL_TR[l]} </span>)}</div>
         <div><i className="ln" style={{ borderColor: "#3dd6d0" }} />{VECTOR_MIN} dk vektör <i className="ln dash" style={{ borderColor: "#ffb547" }} />CPA hattı</div>
         {vis.predictions && <div><i className="ln dash" style={{ borderColor: "#3dd6d0" }} />Tahmini iz · halkalar = belirsizlik (varsayım)</div>}

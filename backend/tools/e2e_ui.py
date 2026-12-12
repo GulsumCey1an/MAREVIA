@@ -47,7 +47,9 @@ def main() -> int:
         check("app loads offline (external requests blocked)", True, f"{time.time() - t0:.1f}s")
         # default workspace = official scenarios: competition ENC map only, no OSM attribution
         pg.wait_for_selector("text=RESMİ ENC HARİTASI", timeout=20000)
-        check("official workspace uses ENC map, no OSM attribution", pg.locator("text=OpenStreetMap katkıcıları").count() == 0)
+        # OSM kıyı çizgisi resmî modda çizilmez; yalnız yer adları (ODbL) görünür ve o durumda atıf zorunludur
+        check("official workspace: ENC bridges only (OSM bridge labels hidden)", pg.evaluate("() => { const l = document.querySelectorAll('.maplabel.osm'); return [...l].every(e => e.style.visibility === 'hidden'); }"))
+        check("place names shown with OSM attribution in official mode", pg.locator(".maplabel.town").count() > 0 and pg.locator(".maplibregl-ctrl-attrib >> text=OpenStreetMap").count() > 0)
         check("default jury mode", pg.locator(".status .seg button.on").inner_text() == "Jüri")
         check("default tab is Resmî Senaryolar", pg.locator(".tabs button.on").inner_text() == "Resmî Senaryolar")
         # help
@@ -68,6 +70,8 @@ def main() -> int:
         pg.wait_for_selector(".sc-list .sc-item", timeout=20000)
         n_sc = pg.locator(".sc-list .sc-item").count()
         check("official scenario list loaded", n_sc >= 3, f"{n_sc} scenarios")
+        lst = pg.locator(".sc-list").inner_text()
+        check("seven final scenarios listed", all(f"final_{k}" in lst for k in ("01", "03", "06", "07", "10", "11", "12")), f"{n_sc} senaryo")
         check("first scenario auto-selected, preview shows own tanker", pg.locator(".sc-item.on").count() == 1 and pg.locator(".own-label").count() == 1)
         check("phase idle before start", ph() == "idle", ph())
         pg.wait_for_selector("text=RESMİ ENC HARİTASI", timeout=60000)
@@ -77,6 +81,22 @@ def main() -> int:
         check("start -> calculating/loading/playing", wait_phase({"calculating", "loading", "playing"}, 10), ph())
         check("finished result auto-loads and plays", wait_phase({"playing"}, 180), ph())
         check("decision panel shows the run", pg.locator(".official-dec").count() == 1, pg.locator(".official-dec h3").inner_text())
+        try:
+            pg.wait_for_selector("[data-testid=statik-danisman]", timeout=20000)
+            sd = pg.locator("[data-testid=statik-danisman]").inner_text()
+        except Exception:
+            sd = ""
+        check("static safety advisor shown (separate from official CPA)", "Statik güvenlik" in sd and "Kara" in sd, sd[:80].replace("\n", " "))
+        lt = pg.locator("button.legend-toggle")
+        if lt.count() and "▸" in lt.inner_text():
+            lt.click()
+        lg = pg.locator(".legend").inner_text() if pg.locator(".legend").count() else ""
+        check("ENC legend: land, 0–10 m danger, depth bands, VERCLR, TSS, axis", all(x in lg for x in ("LNDARE", "0–10 m", "50–100 m", "VERCLR", "TSSLPT", "eksen")), lg[:60].replace("\n", " "))
+        check("legend explains rectangular safety domain (not the official rule)", "Güvenlik alanı" in lg and "resmî değil" in lg)
+        act = pg.locator("[data-testid=eylem]").inner_text() if pg.locator("[data-testid=eylem]").count() else ""
+        check("captain action label in Turkish", any(x in act for x in ("Rotayı koru", "Sancağa dön", "İskeleye dön", "Hızlan", "Yavaşla", "Başlangıç")), act)
+        enc = " ".join(pg.locator(".maplabel").all_inner_texts())
+        check("ENC bridge labels name the three Bosphorus bridges with VERCLR", all(x in enc for x in ("15 Temmuz Şehitler Köprüsü · VERCLR 58", "Fatih Sultan Mehmet Köprüsü · VERCLR 64", "Yavuz Sultan Selim Köprüsü · VERCLR 66")), enc[:120])
         pg.click(".official-player >> text=❚❚ Duraklat"); check("pause", wait_phase({"paused"}, 5), ph())
         s0 = step_txt(); pg.click(".official-player >> text=▶|"); s1 = step_txt()
         check("next step", s0 != s1, f"{s0} -> {s1}")
@@ -115,11 +135,16 @@ def main() -> int:
         # rapid switching: start the slow AI run, switch scenario immediately -> the old result must never appear
         pg.locator(".seg.col button", has_text="güvenlik kalkanı").first.click()
         pg.click("text=▶ Simülasyonu Başlat")
-        wait_phase({"calculating"}, 10)
         sc2 = pg.locator(".sc-list .sc-item").nth(1)
         sc2_name = sc2.locator("b").inner_text()
+        if wait_phase({"calculating"}, 10):
+            check("scenario list locked during calculation", sc2.is_disabled())
+            pg.click(".calc-box >> text=✕ İptal")
+            check("cancel during calculation -> cancelled/idle", wait_phase({"idle", "cancelled"}, 5), ph())
+        else:  # sonuç önbellekte: hesaplama anında biter
+            check("cached result loads without calculation", ph() in {"playing", "ready", "completed"}, ph())
         sc2.click()
-        check("switching scenario cancels calculation -> idle", wait_phase({"idle"}, 5), ph())
+        check("switching scenario -> idle", wait_phase({"idle"}, 5), ph())
         pg.wait_for_timeout(45000)
         check("no stale result loaded after switching", ph() == "idle" and pg.locator(".official-dec").count() == 0, ph())
         check("top bar shows newly selected scenario", sc2_name in pg.locator(".topbar").inner_text())
@@ -135,6 +160,26 @@ def main() -> int:
         pg.screenshot(path=str(OUT / "ui_official.png"))
         # competition centre: 20-criterion evidence matrix, local estimates, model table, submission, reproducibility
         pg.click("button.center-btn"); pg.wait_for_selector("[data-testid=competition-center]", timeout=10000)
+        try:
+            pg.wait_for_selector("[data-testid=final-sonuclari] table tbody tr", timeout=10000)
+            nfin = pg.locator("[data-testid=final-sonuclari] table tbody tr").count()
+        except Exception:
+            nfin = 0
+        check("final results tab: 7 finals from real files", nfin == 7, f"{nfin} satır")
+        pg.click(".center-tabs >> text=Jüri İçgörüleri"); pg.wait_for_timeout(300)
+        check("jury insights: 6 evidence answers", pg.locator("[data-testid=juri-icgoruleri] .ins").count() == 6)
+        pg.click(".center-tabs >> text=Veri Analizi"); pg.wait_for_timeout(1200)
+        imgs = pg.evaluate("Array.from(document.querySelectorAll('[data-testid=veri-analizi] img')).map(i => i.complete && i.naturalWidth > 0)")
+        check("data analysis: pipeline table + real charts load", pg.locator("[data-testid=veri-analizi] table").count() >= 3 and len(imgs) >= 4 and all(imgs), f"{sum(imgs)}/{len(imgs)} grafik")
+        pg.screenshot(path=str(OUT / "ui_veri.png"))
+        pg.click(".center-tabs >> text=Anomaliler"); pg.wait_for_timeout(300)
+        na = pg.locator("[data-testid=anomaliler] table tbody tr").count()
+        opts = pg.locator("[data-testid=anomali-filtre] option").all_inner_texts()
+        if len(opts) > 1:
+            pg.select_option("[data-testid=anomali-filtre]", label=opts[1])
+        nb = pg.locator("[data-testid=anomaliler] table tbody tr").count()
+        check("anomaly table: real cases, filter works", na >= 8 and 1 <= nb < na, f"{na} → {nb}")
+        pg.click(".center-tabs >> text=Yarışma Kriterleri")
         pg.wait_for_selector(".crit-tbl tbody tr", timeout=10000)
         check("competition centre: 20-criterion evidence matrix", pg.locator(".crit-tbl tbody tr").count() == 20)
         check("no fabricated 100/100 score shown", pg.locator("[data-testid=competition-center] >> text=100/100").count() == 0)

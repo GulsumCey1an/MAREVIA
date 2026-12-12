@@ -124,39 +124,45 @@ def local_spec_check(cikti: Path, senaryolar: list[Path]) -> list[str]:
         ok = [list(d.columns) == ["t", "ts", "lat", "lon", "cog", "sog"],
               cpa.exists() and list(pd.read_csv(cpa).columns) == ["ts", "track_id", "cpa_nm", "tcpa_sn"],
               d.t.iloc[0] == 0 and abs(d.lat.iloc[0] - b["lat"]) < 1e-7 and abs(d.lon.iloc[0] - b["lon"]) < 1e-7,
-              bool((np.diff(d.t) == sc["adim_sn"]).all()),
+              bool((np.diff(d.t) == 1).all() and (np.diff(d.ts) == sc["adim_sn"]).all() and d.ts.iloc[0] == sc["t0_ts"]),
               bool((d.lat >= sc["bitis"]["cikis_enlemi"]).sum() <= 1),
-              float(d.t.iloc[-1]) <= sc["bitis"]["max_sure_sn"]]
-        names = ["iz sütunları", "cpa sütunları", "0. adım = baslangic", "sabit adım", "ilk çıkış adımında bitiş", "maks süre"]
+              float(d.ts.iloc[-1] - sc["t0_ts"]) <= sc["bitis"]["max_sure_sn"]]
+        names = ["iz sütunları", "cpa sütunları", "0. adım = baslangic", "t adım no + ts 30 sn", "ilk çıkış adımında bitiş", "maks süre"]
         lines.append(f"{sid}: " + " · ".join(f"{n}={'OK' if o else 'HATA'}" for n, o in zip(names, ok)))
     return lines
 
 
 def main() -> int:
+    for akim in (sys.stdout, sys.stderr):  # Windows konsolu (cp1254) Türkçe/ok karakterlerinde çökmesin
+        try:
+            akim.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     from marevia.official.package import find_package_dir
     ap = argparse.ArgumentParser()
     ap.add_argument("--senaryolar", help="senaryo klasörü (varsayılan: en yeni resmî paketteki finaller/ ya da senaryolar/)")
     ap.add_argument("--paket", help="resmî paket klasörü (varsayılan: data/official altındaki en yeni)")
     ap.add_argument("--cikis", default=str(ROOT / "data" / "derived" / "teslim"))
-    ap.add_argument("--kontrol-args", default="{kontrol} {cikti}",
+    ap.add_argument("--kontrol-args", default="{kontrol} {senaryolar} {cikti}",
                     help="resmî kontrol.py çağrısı; {kontrol} {senaryolar} {cikti} yer tutucuları")
     ap.add_argument("--zip-yok", action="store_true")
     a = ap.parse_args()
     pkg = Path(a.paket) if a.paket else find_package_dir()
     if pkg is None:
         print("HATA: resmî paket bulunamadı (data/official/<paket>/kod/bogaz.py)"); return 1
-    sdir = Path(a.senaryolar) if a.senaryolar else next((pkg / d for d in ("finaller", "senaryolar") if (pkg / d).exists()), None)
+    pkg = pkg.resolve()  # alt süreçler farklı cwd ile çalışır: tüm yollar mutlak
+    sdir = Path(a.senaryolar).resolve() if a.senaryolar else next((pkg / d for d in ("finaller", "senaryolar") if (pkg / d).exists()), None)
     if sdir is None or not list(sdir.glob("*.json")):
         print(f"HATA: senaryo klasörü boş ya da yok: {sdir}"); return 1
     scen = sorted(sdir.glob("*.json"))
-    out = Path(a.cikis); mar = out / "MAREVIA"
+    out = Path(a.cikis).resolve(); mar = out / "MAREVIA"
     mar.mkdir(parents=True, exist_ok=True)
     print(f"Paket: {pkg}\nSenaryolar ({len(scen)}): {sdir}")
     fp = build_kod(mar / "kod", pkg)
     print(f"kod/ hazır · model {fp['model']} · sha256 {fp['model_sha256'][:12]}…")
     py = sys.executable
     import os
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}  # never write into data/official
     cikti = mar / "cikti"
     if cikti.exists():
         shutil.rmtree(cikti)
@@ -179,13 +185,19 @@ def main() -> int:
             return Path(p).name
     rep = {"paket": _rel(pkg), "senaryolar": [s.name for s in scen], "sure_sn_ilk_calisma": round(t1, 1),
            "determinizm": det, "calistir_rc": r1.returncode, "parmak_izi": fp}
-    kontrol = sorted(pkg.rglob("kontrol.py"))
+    kontrol = [pkg / "kontrol.py"] if (pkg / "kontrol.py").exists() else []
     if kontrol:
         cmd = [x.format(kontrol=kontrol[0], senaryolar=sdir, cikti=cikti) for x in shlex.split(a.kontrol_args)]
         kr = subprocess.run([py, *cmd], capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=mar, env=env)
-        (cikti / "kontrol_raporu.txt").write_text((kr.stdout or "") + ("\n" + kr.stderr if kr.stderr else ""), encoding="utf-8")
-        rep["resmi_kontrol"] = {"dosya": str(kontrol[0]), "komut": cmd, "rc": kr.returncode}
+        # kontrol.py writes cikti/kontrol_raporu.txt itself (original, untouched); console output kept separately.
+        (cikti / "rapor").mkdir(parents=True, exist_ok=True)
+        (cikti / "rapor" / "kontrol_konsol.txt").write_text((kr.stdout or "") + ("\n" + kr.stderr if kr.stderr else ""), encoding="utf-8")
+        rep["resmi_kontrol"] = {"dosya": _rel(kontrol[0]), "rc": kr.returncode,
+                                "rapor_var": (cikti / "kontrol_raporu.txt").exists()}
         print(f"Resmî kontrol.py çalıştırıldı (rc={kr.returncode}) → cikti/kontrol_raporu.txt")
+        if kr.returncode not in (0, 1) or not (cikti / "kontrol_raporu.txt").exists():
+            print("HATA: resmî kontrol.py çalışmadı ya da rapor yazmadı — cikti/rapor/kontrol_konsol.txt")
+            rep["resmi_kontrol"]["hata"] = True
     else:
         rep["resmi_kontrol"] = None
         print("Resmî kontrol.py bulunamadı: kontrol_raporu.txt üretilmedi (yalnızca YEREL denetim).")
@@ -215,7 +227,8 @@ def main() -> int:
         print(f"ZIP: {z} · {rep['zip']['boyut_mb']} MB · {len(names)} dosya · bütünlük {'OK' if bad is None else 'HATA ' + bad}")
     print("Determinizm:", {k: v["ok"] for k, v in det.items()})
     (cikti / "rapor" / "teslim_ozeti.json").write_text(json.dumps(rep, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
-    return 0 if r1.returncode == 0 and all(v["ok"] for v in det.values()) else 1
+    kontrol_ok = not (rep.get("resmi_kontrol") or {}).get("hata")
+    return 0 if r1.returncode == 0 and all(v["ok"] for v in det.values()) and kontrol_ok else 1
 
 
 if __name__ == "__main__":

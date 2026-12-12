@@ -45,7 +45,7 @@ export function RealDataPanel({ onLoaded, onError, notify, info }: {
 
   const refresh = useCallback(() => {
     setSets(null);
-    api.official().then((l) => { setSets(l); if (l.length && !ds) setDs(l[0].dataset_id); }).catch((e) => { setSets([]); onError(e); });
+    api.official().then((l) => { setSets(l); if (l.length && !ds) setDs([...l].sort((a, b) => b.ingested_days - a.ingested_days)[0].dataset_id); /* final paketlerinde AIS günü yok: en çok içe aktarılmış günü olan küme */ }).catch((e) => { setSets([]); onError(e); });
   }, [ds, onError]);
   useEffect(refresh, []); // eslint-disable-line react-hooks/exhaustive-deps
 
