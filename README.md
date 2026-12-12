@@ -3,7 +3,25 @@
 Simulation and decision-support platform for a tanker transiting the Istanbul Bosphorus from south to north.
 **Competition prototype. It is not a certified navigation system.**
 
-Docs:
+## Jüri için: kurulum ve çalıştırma
+
+Jüriye ayrıca iletilen **`MAREVIA_JURI.zip`** paketini kullanın. Windows 10/11 (64 bit) yeterlidir; Python, Node.js, internet ya da yönetici yetkisi gerekmez.
+
+1. ZIP'i kısa bir klasöre çıkarın, ör. `C:\MAREVIA`. Yaklaşık 1,5 GB boş yer gerekir.
+2. `KURULUM.bat` dosyasını bir kez çalıştırın.
+3. `BASLAT.bat` dosyasını çalıştırın. Arayüz tarayıcıda açılır (genellikle http://127.0.0.1:8000).
+
+Bir final senaryosunu yeniden çalıştırmak için paket klasöründe `cmd` açın:
+
+```
+python kod/calistir.py finaller/final_01.json cikti
+```
+
+Sonuç, paketteki `teslim_edilen_cikti/` klasörüyle karşılaştırılabilir.
+
+**Bu depoda yalnızca kaynak kod vardır.** Yarışma verisi (harita, senaryolar, AIS) ve eğitilmiş model burada yayımlanmaz. Bu yüzden depo tek başına indirildiğinde resmî senaryolar çalışmaz.
+
+## Docs
 - [USER_GUIDE_TR.md](USER_GUIDE_TR.md): Turkish guide to every screen and button.
 - [JURY_DEMO_TR.md](JURY_DEMO_TR.md): timed jury demo.
 - [TECHNICAL_DEFENSE_TR.md](TECHNICAL_DEFENSE_TR.md): formulas and likely questions.
@@ -13,7 +31,9 @@ Docs:
 
 **Honest result:** on 12 real transits the AI captain is *not* better than the unassisted baseline in aggregate. Details are in P3_REPORT §5.
 
-## Quick start (Windows, offline after setup)
+## Developer setup (Windows, offline after setup)
+
+Needs Python 3.11, Node.js and internet for the first install. Official scenarios also need the competition package and the trained model (see below).
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1   # once: .venv + npm ci + frontend build
@@ -34,7 +54,8 @@ Evaluation tools, run from `backend/`:
 
 ## Official scenarios and trained AI captain (EGETHON 2026)
 The official package goes in `data/official/v1_kalan/` (extracted, never modified). Its `kod/bogaz.py` and `kod/harita_kontrol.py` are imported unchanged.
-**The rules document (scoring, submission schema, CPA definition) was not supplied**, so the system computes no official score and the export format is provisional.
+The final submission files (`iz_<id>.csv`, `cpa_<id>.csv`) follow the official rules document and are produced by `backend/teslim_sablon/calistir.py`, packaged with `backend/tools/teslim.py`. All 7 finals pass the official `kontrol.py`. Criteria 1–3 need the hidden real track, so only the jury can score them.
+
 ```powershell
 cd backend
 ..\.venv\Scripts\python -m marevia.official.cli info        # package fingerprint + statistics
@@ -43,7 +64,7 @@ cd backend
 ..\.venv\Scripts\python -m marevia.official.cli test        # held-out test split (about 17 min)
 ..\.venv\Scripts\python -m marevia.official.cli open        # 3 open scenarios x recorded/baseline/ai_raw/ai
 ..\.venv\Scripts\python -m marevia.official.cli run <scenario.json> --policy ai
-..\.venv\Scripts\python -m marevia.official.cli export <scenario.json> <out.csv> --policy ai   # PROVISIONAL format
+..\.venv\Scripts\python -m marevia.official.cli export <scenario.json> <out.csv> --policy ai   # development export, not the submission format
 ```
 The UI tab is **Resmî Senaryolar**, the default tab. Further documentation:
 - MODEL_CARD.md
